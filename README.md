@@ -14,7 +14,8 @@ Organize, clean, and enrich your entire ROM library with **1G1R curation**, **mu
 
 [Features](#-key-features) • [Workflow](#-how-it-works) • [Supported Platforms](#-supported-platforms) • [3D Box Studio](#-3d-box-art-studio) • [Getting Started](#-getting-started) • [Privacy & Security](#-privacy--local-first)
 
----
+<img width="2378" height="1264" alt="Screenshot 2026-11-02 18 01 00" src="https://github.com/user-attachments/assets/3275928e-0454-486c-bfd0-82a0b10af29a" />
+
 
 </div>
 
