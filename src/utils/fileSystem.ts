@@ -398,6 +398,40 @@ export async function deleteRomDirect(rom: RomFile): Promise<boolean> {
 }
 
 /**
+ * Moves a deleted or duplicate ROM into a safe '(DELETED)' subfolder within the same directory
+ * instead of permanently deleting it.
+ */
+export async function moveRomToDeletedFolderDirect(
+  rom: RomFile,
+  rootDirectoryHandle?: any
+): Promise<boolean> {
+  const dirHandle = rom.parentDirHandle || rootDirectoryHandle;
+  if (!dirHandle || !rom.fileHandle) {
+    return false;
+  }
+  try {
+    const deletedDirHandle = await dirHandle.getDirectoryHandle('(DELETED)', { create: true });
+
+    if (typeof rom.fileHandle.move === 'function') {
+      await rom.fileHandle.move(deletedDirHandle, rom.filename);
+      return true;
+    }
+
+    const file = await rom.fileHandle.getFile();
+    const newHandle = await deletedDirHandle.getFileHandle(rom.filename, { create: true });
+    const writable = await newHandle.createWritable();
+    await writable.write(await file.arrayBuffer());
+    await writable.close();
+
+    await dirHandle.removeEntry(rom.filename);
+    return true;
+  } catch (err) {
+    console.warn(`Failed to move ${rom.filename} to (DELETED):`, err);
+    return false;
+  }
+}
+
+/**
  * Renames a ROM file in place within its current directory
  */
 export async function renameRomInPlaceDirect(
@@ -418,6 +452,48 @@ export async function renameRomInPlaceDirect(
       await writable.close();
 
       await rom.parentDirHandle.removeEntry(rom.filename);
+
+      // Also rename any matching cover image in the same folder or covers/ subfolder
+      const oldBase = rom.filename.replace(/\.[a-z0-9]+$/i, '');
+      const newBase = newFilename.replace(/\.[a-z0-9]+$/i, '');
+      if (oldBase !== newBase) {
+        const coverExts = ['.png', '.jpg', '.jpeg', '.webp'];
+        for (const cExt of coverExts) {
+          try {
+            const oldCovHandle = await rom.parentDirHandle.getFileHandle(`${oldBase}${cExt}`);
+            if (oldCovHandle) {
+              const newCovHandle = await rom.parentDirHandle.getFileHandle(`${newBase}${cExt}`, { create: true });
+              const covFile = await oldCovHandle.getFile();
+              const w = await newCovHandle.createWritable();
+              await w.write(await covFile.arrayBuffer());
+              await w.close();
+              await rom.parentDirHandle.removeEntry(`${oldBase}${cExt}`);
+            }
+          } catch {
+            // ignore if not present
+          }
+          const subDirsToCheck = ['covers', 'Covers', 'boxart', 'Boxart', 'images', 'Images', 'named_boxarts', 'named_snaps'];
+          for (const subName of subDirsToCheck) {
+            try {
+              const subDir = await rom.parentDirHandle.getDirectoryHandle(subName);
+              if (subDir) {
+                const oldCovHandle = await subDir.getFileHandle(`${oldBase}${cExt}`);
+                if (oldCovHandle) {
+                  const newCovHandle = await subDir.getFileHandle(`${newBase}${cExt}`, { create: true });
+                  const covFile = await oldCovHandle.getFile();
+                  const w = await newCovHandle.createWritable();
+                  await w.write(await covFile.arrayBuffer());
+                  await w.close();
+                  await subDir.removeEntry(`${oldBase}${cExt}`);
+                }
+              }
+            } catch {
+              // ignore if not present
+            }
+          }
+        }
+      }
+
       return true;
     }
   }
@@ -471,6 +547,30 @@ export async function moveOrRenameRomDirect(
     if (rom.parentDirHandle) {
       await rom.parentDirHandle.removeEntry(rom.filename);
     }
+
+    // Move & rename associated cover if present in parent directory
+    const oldBase = rom.filename.replace(/\.[a-z0-9]+$/i, '');
+    const newBase = newFilename.replace(/\.[a-z0-9]+$/i, '');
+    const coverExts = ['.png', '.jpg', '.jpeg', '.webp'];
+
+    if (rom.parentDirHandle) {
+      for (const cExt of coverExts) {
+        try {
+          const oldCovHandle = await rom.parentDirHandle.getFileHandle(`${oldBase}${cExt}`);
+          if (oldCovHandle) {
+            const newCovHandle = await targetDirHandle.getFileHandle(`${newBase}${cExt}`, { create: true });
+            const covFile = await oldCovHandle.getFile();
+            const w = await newCovHandle.createWritable();
+            await w.write(await covFile.arrayBuffer());
+            await w.close();
+            await rom.parentDirHandle.removeEntry(`${oldBase}${cExt}`);
+          }
+        } catch {
+          // ignore if no cover in source folder
+        }
+      }
+    }
+
     return true;
   }
 

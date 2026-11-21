@@ -166,6 +166,8 @@ export interface ScannedBiosFile {
   inferredSystem: string; // "Commodore Amiga", "PlayStation", etc.
   isDuplicateOf?: string; // id or target of canonical file
   duplicateReason?: string; // e.g. "Identischer MD5 wie scph5501.bin" or "Doppelte Datei im Unterordner"
+  fileHandle?: any;
+  parentDirHandle?: any;
 }
 
 export interface SystemReadiness {
@@ -641,7 +643,7 @@ function matchBySmartHeuristics(filename: string, size: number, path: string): B
 // ==================== CORE ANALYZER ====================
 
 export async function analyzeBiosFiles(
-  files: { file: File; relativePath: string }[],
+  files: { file: File; relativePath: string; fileHandle?: any; parentDirHandle?: any }[],
   onProgress?: (current: number, total: number, filename: string) => void
 ): Promise<{
   scannedFiles: ScannedBiosFile[];
@@ -799,6 +801,8 @@ export async function analyzeBiosFiles(
       targetFilename: matchedReq ? matchedReq.filename : file.name,
       inferredCategory: matchedReq ? matchedReq.systemCategory : inferred.category,
       inferredSystem: matchedReq ? matchedReq.systemName : inferred.system,
+      fileHandle: files[i].fileHandle,
+      parentDirHandle: files[i].parentDirHandle,
     });
   }
 
@@ -1310,6 +1314,98 @@ export function generateBiosScript(
     const doneMsg = isDe
       ? 'Fertig! Saubere BIOS-Dateien wurden nach $DEST kopiert (Duplikate & Extras entfernt).'
       : 'Done! Clean BIOS files copied to $DEST (duplicates & extras removed).';
+    script += `\necho "${doneMsg}"\n`;
+  }
+
+  return script;
+}
+
+/**
+ * Generates an in-place cleanup script for BIOS directory:
+ * - renames official files to canonical names
+ * - moves duplicates/obsolete files to (DELETED) or deletes them
+ */
+export function generateInPlaceBiosCleanupScript(
+  files: ScannedBiosFile[],
+  platform: 'windows' | 'unix',
+  backupMode: 'backup_deleted' | 'permanent_delete',
+  language: string = 'de'
+): string {
+  const isDe = language === 'de';
+  const isWin = platform === 'windows';
+  const isBackup = backupMode === 'backup_deleted';
+
+  const filesToRename = files.filter((f) => f.status === 'needs_rename' && f.requirement);
+  const filesToRemove = files.filter((f) => f.status === 'duplicate' || f.isDuplicateOf);
+
+  let script = '';
+
+  if (isWin) {
+    script += '@echo off\n';
+    script += 'chcp 65001 >nul\n';
+    script += 'echo ==================================================\n';
+    script += 'echo        BIOS In-Place Cleanup & Rename Script      \n';
+    script += 'echo ==================================================\n\n';
+
+    if (isBackup && filesToRemove.length > 0) {
+      script += 'if not exist "(DELETED)" mkdir "(DELETED)"\n\n';
+    }
+
+    script += 'echo 1. Benenne offizielle BIOS-Dateien um...\n';
+    for (const f of filesToRename) {
+      const src = f.sourceRelativePath.replace(/\//g, '\\');
+      const target = f.requirement!.filename;
+      script += `if exist "${src}" ren "${src}" "${target}"\n`;
+    }
+
+    script += '\necho 2. Behandle Duplikate und veraltete Dateien...\n';
+    for (const f of filesToRemove) {
+      const src = f.sourceRelativePath.replace(/\//g, '\\');
+      if (isBackup) {
+        script += `if exist "${src}" move /Y "${src}" "(DELETED)\\" >nul\n`;
+      } else {
+        script += `if exist "${src}" del /F /Q "${src}" >nul\n`;
+      }
+    }
+
+    const doneMsg = isDe
+      ? 'Fertig! Offizielle BIOS-Dateien wurden umbenannt und obsolete Dateien wurden ' +
+        (isBackup ? 'nach (DELETED) verschoben.' : 'gelöscht.')
+      : 'Done! Official BIOS renamed and duplicates ' +
+        (isBackup ? 'moved to (DELETED).' : 'deleted.');
+
+    script += `\necho.\necho ${doneMsg}\npause\n`;
+  } else {
+    script += '#!/usr/bin/env bash\n';
+    script += '# BIOS In-Place Cleanup & Rename Script\nset -e\n\n';
+
+    if (isBackup && filesToRemove.length > 0) {
+      script += 'mkdir -p "(DELETED)"\n\n';
+    }
+
+    script += 'echo "1. Benenne offizielle BIOS-Dateien um..."\n';
+    for (const f of filesToRename) {
+      const src = f.sourceRelativePath;
+      const target = f.requirement!.filename;
+      script += `if [ -f "${src}" ]; then mv "${src}" "${target}"; fi\n`;
+    }
+
+    script += '\necho "2. Behandle Duplikate und veraltete Dateien..."\n';
+    for (const f of filesToRemove) {
+      const src = f.sourceRelativePath;
+      if (isBackup) {
+        script += `if [ -f "${src}" ]; then mv "${src}" "(DELETED)/"; fi\n`;
+      } else {
+        script += `if [ -f "${src}" ]; then rm -f "${src}"; fi\n`;
+      }
+    }
+
+    const doneMsg = isDe
+      ? 'Fertig! Offizielle BIOS-Dateien wurden umbenannt und obsolete Dateien wurden ' +
+        (isBackup ? 'nach (DELETED) verschoben.' : 'gelöscht.')
+      : 'Done! Official BIOS renamed and duplicates ' +
+        (isBackup ? 'moved to (DELETED).' : 'deleted.');
+
     script += `\necho "${doneMsg}"\n`;
   }
 

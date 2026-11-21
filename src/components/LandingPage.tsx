@@ -41,17 +41,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   };
 
   return (
-    <div id="landing-page-root" className="w-full text-slate-100 pb-20 space-y-12 max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-6">
+    <div id="landing-page-root" className="w-full text-slate-100 pb-20 space-y-12 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
       {/* 1. HERO SECTION (Translucent Frosted Glass Card with Ambient Aura) */}
       <section className="relative frosted-glass rounded-3xl p-6 sm:p-12 text-center space-y-7 overflow-hidden border border-white/15 shadow-2xl">
         {/* Ambient Top Glow Aura */}
         <div className="absolute -top-24 left-1/2 -translate-x-1/2 w-96 h-48 bg-linear-to-r from-violet-600/25 via-fuchsia-600/20 to-amber-500/15 blur-3xl rounded-full pointer-events-none" />
-
-        {/* Top Chip */}
-        <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-violet-950/60 border border-violet-500/30 text-violet-300 text-xs font-semibold shadow-xs">
-          <Sparkles className="w-3.5 h-3.5 text-amber-300 animate-pulse" />
-          <span>{t('landing.badge')}</span>
-        </div>
 
         {/* Headline */}
         <h1 className="text-3xl sm:text-5xl md:text-6xl font-black tracking-tight text-white leading-tight">
@@ -113,7 +107,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               className="px-5 py-3.5 rounded-xl font-bold text-sm text-slate-200 bg-slate-900/60 hover:bg-slate-800/80 border border-purple-500/30 hover:border-purple-500/50 backdrop-blur-md transition flex items-center gap-2 shadow-xs cursor-pointer"
             >
               <Cpu className="w-4 h-4 text-purple-400" />
-              <span>{language === 'de' ? 'BIOS Studio' : 'BIOS Studio'}</span>
+              <span>{language === 'de' ? 'Bios' : 'Bios'}</span>
             </button>
           )}
         </div>

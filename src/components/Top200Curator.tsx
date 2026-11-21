@@ -2,7 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { Search } from 'lucide-react';
 import { RomFile } from '../types';
 import { TOP_200_ROMS } from '../data/topRomsData';
-import { PLATFORMS } from '../data/platformsData';
+import { PLATFORMS, getGroupedPlatforms } from '../data/platformsData';
 import { useTranslation } from '../i18n';
 
 interface Top200CuratorProps {
@@ -196,11 +196,15 @@ export const Top200Curator: React.FC<Top200CuratorProps> = ({
             onChange={(e) => setSelectedPlatform(e.target.value)}
             className="bg-slate-900/50 border border-white/15 rounded-lg px-2.5 py-1 text-xs text-slate-200 cursor-pointer backdrop-blur-xs"
           >
-            <option value="ALL" className="bg-slate-900 text-white">{language === 'de' ? 'Alle Systeme' : 'All Systems'}</option>
-            {PLATFORMS.map((p) => (
-              <option key={p.id} value={p.id} className="bg-slate-900 text-white">
-                {p.name}
-              </option>
+            <option value="ALL" className="bg-slate-900 text-white font-bold">{language === 'de' ? 'Alle Systeme' : 'All Systems'}</option>
+            {getGroupedPlatforms().map((grp) => (
+              <optgroup key={grp.label} label={grp.label} className="bg-slate-950 font-bold text-violet-300">
+                {grp.platforms.map((p) => (
+                  <option key={p.id} value={p.id} className="bg-slate-900 text-white font-normal">
+                    {p.name}
+                  </option>
+                ))}
+              </optgroup>
             ))}
           </select>
 

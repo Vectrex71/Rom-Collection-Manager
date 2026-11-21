@@ -9,7 +9,6 @@ import {
   XCircle,
   FolderSync,
   Layers,
-  ArrowLeft,
   FileText,
   Copy,
   Check,
@@ -26,15 +25,20 @@ import {
   ChevronDown,
   ChevronUp,
   HelpCircle,
+  Globe,
+  HardDriveDownload,
 } from 'lucide-react';
 import {
   analyzeBiosFiles,
   exportBiosToDirectory,
   exportBiosToZip,
   generateBiosScript,
+  generateInPlaceBiosCleanupScript,
   ScannedBiosFile,
   SystemReadiness,
 } from '../utils/biosAnalyzer';
+import { BiosRequirement } from '../data/biosDatabase';
+import { ArchiveBiosDownloaderModal } from './ArchiveBiosDownloaderModal';
 import { useTranslation } from '../i18n';
 
 interface BiosStudioViewProps {
@@ -49,6 +53,11 @@ export const BiosStudioView: React.FC<BiosStudioViewProps> = ({
   const { language } = useTranslation();
   const folderInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Directory Handle & In-place state
+  const [biosDirHandle, setBiosDirHandle] = useState<any | null>(null);
+  const [biosFolderName, setBiosFolderName] = useState<string>('');
+  const [biosBackupMode, setBiosBackupMode] = useState<'backup_deleted' | 'permanent_delete'>('backup_deleted');
 
   // Scan state
   const [isScanning, setIsScanning] = useState(false);
@@ -83,6 +92,29 @@ export const BiosStudioView: React.FC<BiosStudioViewProps> = ({
   const [showScriptModal, setShowScriptModal] = useState(false);
   const [scriptType, setScriptType] = useState<'windows' | 'unix'>('windows');
   const [copiedScript, setCopiedScript] = useState(false);
+
+  // Archive.org Downloader modal state
+  const [isArchiveModalOpen, setIsArchiveModalOpen] = useState(false);
+  const [selectedArchiveRequirement, setSelectedArchiveRequirement] = useState<BiosRequirement | null>(null);
+  const [selectedArchiveSystemCode, setSelectedArchiveSystemCode] = useState<string | null>(null);
+
+  const handleOpenArchiveSearchForRequirement = (req: BiosRequirement) => {
+    setSelectedArchiveRequirement(req);
+    setSelectedArchiveSystemCode(req.system);
+    setIsArchiveModalOpen(true);
+  };
+
+  const handleOpenArchiveSearchForSystem = (systemCode: string) => {
+    setSelectedArchiveRequirement(null);
+    setSelectedArchiveSystemCode(systemCode);
+    setIsArchiveModalOpen(true);
+  };
+
+  const handleOpenArchiveGlobal = () => {
+    setSelectedArchiveRequirement(null);
+    setSelectedArchiveSystemCode(null);
+    setIsArchiveModalOpen(true);
+  };
 
   // ==================== SCAN HANDLERS ====================
 
@@ -127,49 +159,62 @@ export const BiosStudioView: React.FC<BiosStudioViewProps> = ({
     }
   };
 
+  const rescanDirHandle = async (dirHandle: any) => {
+    setIsScanning(true);
+    setScanProgress({
+      current: 0,
+      total: 0,
+      filename: language === 'de' ? 'Lese Verzeichnis...' : 'Reading folder...',
+    });
+
+    const rawFiles: { file: File; relativePath: string; fileHandle?: any; parentDirHandle?: any }[] = [];
+
+    async function traverse(handle: any, subpath: string) {
+      for await (const entry of handle.values()) {
+        if (entry.kind === 'file') {
+          const file = await entry.getFile();
+          rawFiles.push({
+            file,
+            relativePath: subpath ? `${subpath}/${entry.name}` : entry.name,
+            fileHandle: entry,
+            parentDirHandle: handle,
+          });
+        } else if (entry.kind === 'directory') {
+          await traverse(entry, subpath ? `${subpath}/${entry.name}` : entry.name);
+        }
+      }
+    }
+
+    await traverse(dirHandle, '');
+
+    const analysis = await analyzeBiosFiles(rawFiles, (current, total, filename) => {
+      setScanProgress({ current, total, filename });
+    });
+
+    setScannedFiles(analysis.scannedFiles);
+    setSystemsReadiness(analysis.systemsReadiness);
+    setStats(analysis.stats);
+    setIsScanning(false);
+    setScanProgress(null);
+  };
+
   const handlePickDirectory = async () => {
     if (typeof (window as any).showDirectoryPicker === 'function') {
       try {
-        const dirHandle = await (window as any).showDirectoryPicker({ mode: 'read' });
-        setIsScanning(true);
-        setScanProgress({
-          current: 0,
-          total: 0,
-          filename: language === 'de' ? 'Lese Verzeichnis...' : 'Reading folder...',
-        });
-
-        const rawFiles: { file: File; relativePath: string }[] = [];
-
-        async function traverse(handle: any, subpath: string) {
-          for await (const entry of handle.values()) {
-            if (entry.kind === 'file') {
-              const file = await entry.getFile();
-              rawFiles.push({
-                file,
-                relativePath: subpath ? `${subpath}/${entry.name}` : entry.name,
-              });
-            } else if (entry.kind === 'directory') {
-              await traverse(entry, subpath ? `${subpath}/${entry.name}` : entry.name);
-            }
-          }
+        let dirHandle: any;
+        try {
+          dirHandle = await (window as any).showDirectoryPicker({ mode: 'readwrite' });
+        } catch {
+          dirHandle = await (window as any).showDirectoryPicker({ mode: 'read' });
         }
-
-        await traverse(dirHandle, '');
-
-        const analysis = await analyzeBiosFiles(rawFiles, (current, total, filename) => {
-          setScanProgress({ current, total, filename });
-        });
-
-        setScannedFiles(analysis.scannedFiles);
-        setSystemsReadiness(analysis.systemsReadiness);
-        setStats(analysis.stats);
-        setIsScanning(false);
-        setScanProgress(null);
+        setBiosDirHandle(dirHandle);
+        setBiosFolderName(dirHandle.name);
+        await rescanDirHandle(dirHandle);
 
         showToast(
           language === 'de'
-            ? `${analysis.stats.totalFiles} Dateien analysiert: ${analysis.stats.verifiedCount + analysis.stats.needsRenameCount} offizielle BIOS erkannt, ${analysis.stats.duplicateCount} redundante Duplikate identifiziert!`
-            : `${analysis.stats.totalFiles} BIOS files analyzed: ${analysis.stats.verifiedCount + analysis.stats.needsRenameCount} official BIOS, ${analysis.stats.duplicateCount} duplicates identified!`,
+            ? 'BIOS-Ordner erfolgreich gescannt und geprüft!'
+            : 'BIOS directory scanned and verified!',
           'success'
         );
         return;
@@ -180,6 +225,108 @@ export const BiosStudioView: React.FC<BiosStudioViewProps> = ({
     }
 
     folderInputRef.current?.click();
+  };
+
+  // In-place direct cleanup of BIOS files (Rename canonical + move duplicates to (DELETED) or delete)
+  const handleCleanAndOrganizeBiosInPlace = async () => {
+    if (scannedFiles.length === 0) return;
+    setIsExporting(true);
+    setExportProgress({
+      current: 0,
+      total: scannedFiles.length,
+      text: language === 'de' ? 'Wende Bereinigung im BIOS-Ordner an...' : 'Applying cleanup to BIOS folder...',
+    });
+
+    let renamedCount = 0;
+    let deletedOrMovedCount = 0;
+
+    try {
+      let deletedSubdirHandle: any = null;
+      if (biosBackupMode === 'backup_deleted' && biosDirHandle) {
+        try {
+          deletedSubdirHandle = await biosDirHandle.getDirectoryHandle('(DELETED)', { create: true });
+        } catch (e) {
+          console.warn('Could not create (DELETED) folder directly:', e);
+        }
+      }
+
+      const filesToRename = scannedFiles.filter((f) => f.status === 'needs_rename' && f.requirement);
+      const filesToRemove = scannedFiles.filter((f) => f.status === 'duplicate' || f.isDuplicateOf);
+
+      // 1. Rename files needing canonical names
+      for (const f of filesToRename) {
+        const canonicalName = f.requirement!.filename;
+        const targetDir = f.parentDirHandle || biosDirHandle;
+        if (targetDir && f.fileHandle) {
+          try {
+            if (typeof f.fileHandle.move === 'function') {
+              await f.fileHandle.move(canonicalName);
+              renamedCount++;
+            } else {
+              const newFileHandle = await targetDir.getFileHandle(canonicalName, { create: true });
+              const writable = await newFileHandle.createWritable();
+              await writable.write(f.sourceFile);
+              await writable.close();
+              await targetDir.removeEntry(f.sourceFilename);
+              renamedCount++;
+            }
+          } catch (e) {
+            console.warn('Failed to rename BIOS file directly:', f.sourceFilename, e);
+          }
+        }
+      }
+
+      // 2. Remove duplicates or move to (DELETED)
+      for (const f of filesToRemove) {
+        const targetDir = f.parentDirHandle || biosDirHandle;
+        if (targetDir) {
+          try {
+            if (biosBackupMode === 'backup_deleted' && deletedSubdirHandle) {
+              if (typeof f.fileHandle?.move === 'function') {
+                await f.fileHandle.move(deletedSubdirHandle, f.sourceFilename);
+                deletedOrMovedCount++;
+              } else {
+                const destFile = await deletedSubdirHandle.getFileHandle(f.sourceFilename, { create: true });
+                const writable = await destFile.createWritable();
+                await writable.write(f.sourceFile);
+                await writable.close();
+                await targetDir.removeEntry(f.sourceFilename);
+                deletedOrMovedCount++;
+              }
+            } else {
+              await targetDir.removeEntry(f.sourceFilename);
+              deletedOrMovedCount++;
+            }
+          } catch (e) {
+            console.warn('Failed to remove duplicate BIOS file directly:', f.sourceFilename, e);
+          }
+        }
+      }
+
+      setIsExporting(false);
+      setExportProgress(null);
+
+      showToast(
+        language === 'de'
+          ? `Erfolgreich! ${renamedCount} BIOS-Dateien umbenannt und ${deletedOrMovedCount} Duplikate ${
+              biosBackupMode === 'backup_deleted' ? 'in (DELETED) gesichert' : 'gelöscht'
+            }!`
+          : `Success! ${renamedCount} BIOS files renamed and ${deletedOrMovedCount} duplicates ${
+              biosBackupMode === 'backup_deleted' ? 'moved to (DELETED)' : 'deleted'
+            }!`,
+        'success'
+      );
+    } catch (err: any) {
+      setIsExporting(false);
+      setExportProgress(null);
+      console.error('In-place BIOS organize error:', err);
+      showToast(
+        language === 'de'
+          ? 'Direkter Schreibzugriff im Browser eingeschränkt. Lade stattdessen das 1-Klick-Batchskript herunter!'
+          : 'Direct write restricted. Please download 1-click script!',
+        'info'
+      );
+    }
   };
 
   const handlePickFiles = () => {
@@ -300,6 +447,29 @@ export const BiosStudioView: React.FC<BiosStudioViewProps> = ({
       language === 'de'
         ? `1-Klick-Skript ${filename} heruntergeladen! Lege es in deinen BIOS-Ordner und starte es per Doppelklick.`
         : `1-Click script ${filename} downloaded! Place it in your BIOS folder and run it.`,
+      'success'
+    );
+  };
+
+  const handleDownloadInPlaceScript = (platform: 'windows' | 'unix') => {
+    const content = generateInPlaceBiosCleanupScript(scannedFiles, platform, biosBackupMode, language);
+    const filename = platform === 'windows' ? 'Cleanup_BIOS_Directory.bat' : 'cleanup_bios_directory.sh';
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+
+    showToast(
+      language === 'de'
+        ? `1-Klick Bereinigungs-Skript ${filename} heruntergeladen! Führt Umbenennen & ${
+            biosBackupMode === 'backup_deleted' ? 'Verschieben nach (DELETED)' : 'Löschen'
+          } direkt aus.`
+        : `Cleanup script ${filename} downloaded!`,
       'success'
     );
   };
@@ -460,6 +630,11 @@ export const BiosStudioView: React.FC<BiosStudioViewProps> = ({
     return true;
   });
 
+  // In-place actionable counts
+  const filesToRenameCount = scannedFiles.filter((f) => f.status === 'needs_rename' && f.requirement).length;
+  const filesToRemoveCount = scannedFiles.filter((f) => f.status === 'duplicate' || f.isDuplicateOf).length;
+  const hasInPlaceActions = filesToRenameCount > 0 || filesToRemoveCount > 0;
+
   // 4. All files in scan
   const filteredAllFiles = scannedFiles.filter((f) => {
     if (selectedCategory !== 'all' && f.inferredCategory !== selectedCategory) return false;
@@ -477,7 +652,7 @@ export const BiosStudioView: React.FC<BiosStudioViewProps> = ({
   });
 
   return (
-    <div className="space-y-8 animate-fadeIn pb-16">
+    <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-8 animate-fadeIn pb-16">
       {/* Hidden file inputs */}
       <input
         type="file"
@@ -497,14 +672,14 @@ export const BiosStudioView: React.FC<BiosStudioViewProps> = ({
         multiple
       />
 
-      {/* Top Navigation */}
-      <div className="flex items-center justify-between">
+      {/* Top Actions */}
+      <div className="flex items-center justify-between gap-3 flex-wrap">
         <button
-          onClick={onBackToManager}
-          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-300 hover:text-white bg-slate-900/60 hover:bg-slate-800 border border-white/10 transition cursor-pointer"
+          onClick={handleOpenArchiveGlobal}
+          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold text-white bg-linear-to-r from-violet-600 via-indigo-600 to-cyan-600 hover:from-violet-500 hover:to-cyan-500 border border-white/20 shadow-md shadow-violet-950/60 transition cursor-pointer"
         >
-          <ArrowLeft className="w-4 h-4 text-violet-400" />
-          <span>{language === 'de' ? 'Zurück zur ROM-Verwaltung' : 'Back to ROM Manager'}</span>
+          <Globe className="w-4 h-4 text-amber-300" />
+          <span>{language === 'de' ? '🌐 Archive.org BIOS Downloader & Suche' : '🌐 Archive.org BIOS Downloader'}</span>
         </button>
 
         {scannedFiles.length > 0 && (
@@ -633,42 +808,90 @@ export const BiosStudioView: React.FC<BiosStudioViewProps> = ({
                 </div>
               </div>
 
-              {/* Action Buttons: Clean ZIP + 1-Click Script */}
+              {/* Action Buttons: In-Place Clean + Clean ZIP + 1-Click Script */}
               <div className="flex flex-col gap-2 pt-2 border-t border-white/10">
-                {/* Clean ZIP */}
+                {/* 1. PRIMARY IN-PLACE DIRECT CLEANUP */}
+                {hasInPlaceActions ? (
+                  <button
+                    id="btn-clean-bios-in-place"
+                    onClick={handleCleanAndOrganizeBiosInPlace}
+                    disabled={isExporting}
+                    className="p-3.5 rounded-xl font-bold text-xs text-white bg-violet-600 hover:bg-violet-500 shadow-md shadow-violet-950/60 flex flex-col items-start gap-1 transition cursor-pointer border border-white/20 text-left"
+                    title="Benennt BIOS-Dateien direkt im Verzeichnis um und verschiebt Duplikate"
+                  >
+                    <div className="flex items-center gap-1.5 w-full justify-between">
+                      <span className="flex items-center gap-1.5 font-bold">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-300" />
+                        <span>
+                          {language === 'de'
+                            ? `⚡ ${filesToRenameCount} BIOS umbenennen & ${filesToRemoveCount} Duplikate bereinigen`
+                            : `⚡ Rename ${filesToRenameCount} BIOS & Clean ${filesToRemoveCount} Duplicates`}
+                        </span>
+                      </span>
+                    </div>
+                    <span className="text-[10px] text-slate-200 font-normal">
+                      {language === 'de'
+                        ? `Offizielle BIOS umbenennen • Duplikate ${biosBackupMode === 'backup_deleted' ? 'nach (DELETED) verschieben' : 'löschen'}`
+                        : `Rename official BIOS • Move duplicates to ${biosBackupMode === 'backup_deleted' ? '(DELETED)' : 'delete'}`}
+                    </span>
+                  </button>
+                ) : (
+                  <div className="p-3 rounded-xl bg-slate-900/70 border border-emerald-500/30 text-emerald-300 text-xs flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span className="text-[11px] leading-snug">
+                      {language === 'de'
+                        ? 'Alle vorhandenen BIOS-Dateien sind bereits optimal benannt (keine lokalen Umbenennungen nötig).'
+                        : 'All scanned BIOS files are already correctly named (no local renames needed).'}
+                    </span>
+                  </div>
+                )}
+
+                {/* Clear explanation for missing files */}
+                {stats.missingCount > 0 && (
+                  <div className="p-2.5 rounded-xl bg-slate-900/60 border border-white/10 text-slate-300 text-[11px] flex items-start gap-2">
+                    <span className="text-amber-400 text-xs shrink-0 mt-0.5">ℹ️</span>
+                    <div className="leading-snug">
+                      <span className="font-semibold text-white block">
+                        {language === 'de'
+                          ? `${stats.missingCount} BIOS-Dateien fehlen noch in diesem Ordner`
+                          : `${stats.missingCount} BIOS files still missing in this folder`}
+                      </span>
+                      <span className="text-slate-400 text-[10.5px] block mt-0.5">
+                        {language === 'de'
+                          ? 'Fehlende BIOS-Dateien können nicht automatisch lokal umbenannt werden, da sie noch nicht in deinem Ordner liegen. Du kannst sie über die Suche nachschlagen oder direkt in deinen BIOS-Ordner kopieren.'
+                          : 'Missing files cannot be renamed locally until you place them into your BIOS folder.'}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {/* In-Place Batch Script */}
+                <button
+                  onClick={() => handleDownloadInPlaceScript('windows')}
+                  className="px-3 py-2 rounded-xl font-bold text-xs text-amber-300 bg-amber-950/40 hover:bg-amber-900/60 border border-amber-500/40 flex items-center justify-center gap-1.5 transition cursor-pointer shadow-xs"
+                >
+                  <Download className="w-3.5 h-3.5 text-amber-400" />
+                  <span>{language === 'de' ? '1-Klick Bereinigungs-Skript (.bat)' : '1-Click Cleanup Script (.bat)'}</span>
+                </button>
+
+                {/* Clean ZIP Download */}
                 <button
                   onClick={handleExportZip}
                   disabled={isExporting || officialCandidates.length === 0}
-                  className="p-3 rounded-xl font-bold text-xs text-white bg-linear-to-r from-violet-600 via-purple-600 to-fuchsia-600 hover:from-violet-500 hover:to-fuchsia-500 shadow-md shadow-violet-950/50 flex flex-col items-start gap-0.5 transition cursor-pointer border border-white/15 text-left disabled:opacity-50"
+                  className="p-2.5 rounded-xl font-semibold text-xs text-slate-200 bg-slate-900/80 hover:bg-slate-800 border border-white/10 flex items-center justify-between gap-1.5 transition cursor-pointer disabled:opacity-50"
                 >
-                  <div className="flex items-center gap-1.5 w-full justify-between">
-                    <span className="flex items-center gap-1.5">
-                      <Download className="w-4 h-4 text-amber-300" />
-                      <span>{language === 'de' ? '📦 Sauberes BIOS (.zip) herunterladen' : '📦 Download Clean BIOS (.zip)'}</span>
-                    </span>
-                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-black/30 font-mono text-violet-200">
-                      ~{officialMB} MB
-                    </span>
-                  </div>
-                  <span className="text-[10px] text-violet-200/90 font-normal">
-                    {language === 'de'
-                      ? `${officialCandidates.length} Dateien • Nur echte offizielle BIOS, kein Ballast`
-                      : `${officialCandidates.length} files • Official BIOS only, zero junk`}
+                  <span className="flex items-center gap-1.5">
+                    <Download className="w-3.5 h-3.5 text-cyan-300" />
+                    <span>{language === 'de' ? '📦 Sauberes BIOS (.zip) herunterladen' : '📦 Download Clean BIOS (.zip)'}</span>
                   </span>
-                </button>
-
-                {/* 1-Click Batch Script Download - Fastest & Never Crashes */}
-                <button
-                  onClick={() => handleDownloadScript('windows')}
-                  className="px-3.5 py-2 rounded-xl font-bold text-xs text-emerald-200 bg-emerald-950/60 hover:bg-emerald-900/60 border border-emerald-500/40 flex items-center justify-center gap-2 transition cursor-pointer shadow-xs"
-                >
-                  <Download className="w-3.5 h-3.5 text-emerald-300" />
-                  <span>{language === 'de' ? '⚡ 1-Klick Batch-Skript (.bat) herunterladen' : '⚡ 1-Click Batch (.bat) Download'}</span>
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-black/30 font-mono text-cyan-200">
+                    ~{officialMB} MB
+                  </span>
                 </button>
 
                 <div className="flex items-center justify-between pt-1">
                   <button
-                    onClick={() => handleDownloadScript('unix')}
+                    onClick={() => handleDownloadInPlaceScript('unix')}
                     className="text-[11px] text-slate-400 hover:text-slate-200 flex items-center gap-1 transition cursor-pointer py-1"
                   >
                     <span>macOS/Linux (.sh)</span>
@@ -687,50 +910,119 @@ export const BiosStudioView: React.FC<BiosStudioViewProps> = ({
           )}
         </div>
 
-        {/* Drop Zone */}
+        {/* Drop Zone & Guided Setup Questions */}
         {scannedFiles.length === 0 && !isScanning && (
-          <div
-            onDrop={handleDrop}
-            onDragOver={handleDragOver}
-            onDragLeave={handleDragLeave}
-            className={`mt-8 border-2 border-dashed rounded-2xl p-8 sm:p-12 text-center transition flex flex-col items-center justify-center space-y-4 ${
-              isDragOver
-                ? 'border-violet-400 bg-violet-950/40 scale-[1.01]'
-                : 'border-violet-500/30 hover:border-violet-500/60 bg-slate-950/40'
-            }`}
-          >
-            <div className="w-16 h-16 rounded-2xl bg-linear-to-tr from-violet-600/20 to-fuchsia-600/20 border border-violet-500/30 flex items-center justify-center text-violet-300 shadow-md">
-              <FolderOpen className="w-8 h-8 text-amber-300" />
+          <div className="mt-8 space-y-4">
+            {/* Guided Safety Question (Backup to (DELETED) vs Permanent Delete) */}
+            <div className="frosted-glass rounded-2xl p-4 sm:p-5 border border-amber-500/30 bg-slate-950/70 space-y-3">
+              <div className="flex items-center gap-2 text-amber-300 font-bold text-xs sm:text-sm">
+                <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span>
+                  {language === 'de'
+                    ? '2. Sicherheits-Frage: Was soll mit veralteten / doppelten Dateien passieren?'
+                    : '2. Safety choice: What to do with duplicate & obsolete files?'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label
+                  className={`p-3 rounded-xl border transition cursor-pointer flex items-start gap-2.5 ${
+                    biosBackupMode === 'backup_deleted'
+                      ? 'bg-emerald-950/50 border-emerald-400 text-white font-bold'
+                      : 'bg-slate-900/50 border-white/10 text-slate-300'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="biosBackupOption"
+                    checked={biosBackupMode === 'backup_deleted'}
+                    onChange={() => setBiosBackupMode('backup_deleted')}
+                    className="mt-0.5 text-emerald-500 focus:ring-emerald-400"
+                  />
+                  <div className="text-xs space-y-0.5">
+                    <span className="block">🛡️ {language === 'de' ? 'In Unterordner (DELETED) verschieben' : 'Move to subfolder (DELETED)'}</span>
+                    <span className="text-[10px] text-emerald-300 font-normal block">
+                      {language === 'de' ? 'Empfohlen: Nichts geht verloren, alles bleibt gesichert' : 'Recommended: Zero data loss, safe backup'}
+                    </span>
+                  </div>
+                </label>
+
+                <label
+                  className={`p-3 rounded-xl border transition cursor-pointer flex items-start gap-2.5 ${
+                    biosBackupMode === 'permanent_delete'
+                      ? 'bg-rose-950/50 border-rose-400 text-white font-bold'
+                      : 'bg-slate-900/50 border-white/10 text-slate-300'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="biosBackupOption"
+                    checked={biosBackupMode === 'permanent_delete'}
+                    onChange={() => setBiosBackupMode('permanent_delete')}
+                    className="mt-0.5 text-rose-500 focus:ring-rose-400"
+                  />
+                  <div className="text-xs space-y-0.5">
+                    <span className="block">🗑️ {language === 'de' ? 'Direkt endgültig löschen' : 'Permanently delete directly'}</span>
+                    <span className="text-[10px] text-slate-400 font-normal block">
+                      {language === 'de' ? 'Spart sofort Festplattenplatz' : 'Frees disk space immediately'}
+                    </span>
+                  </div>
+                </label>
+              </div>
             </div>
 
-            <div className="space-y-1 max-w-md">
-              <h3 className="text-base font-bold text-white">
-                {language === 'de' ? 'Deinen unordentlichen BIOS-Ordner wählen' : 'Select your messy BIOS directory'}
-              </h3>
-              <p className="text-xs text-slate-400">
-                {language === 'de'
-                  ? 'Wähle den Ordner aus oder ziehe BIOS-Dateien per Drag & Drop hier hinein. Wir lesen alle Daten nur lesend ein!'
-                  : 'Choose the folder or drag & drop BIOS files here. Read-only analysis!'}
-              </p>
-            </div>
+            {/* Folder Picker Box */}
+            <div
+              onDrop={handleDrop}
+              onDragOver={handleDragOver}
+              onDragLeave={handleDragLeave}
+              className={`border-2 border-dashed rounded-2xl p-8 sm:p-12 text-center transition flex flex-col items-center justify-center space-y-4 ${
+                isDragOver
+                  ? 'border-violet-400 bg-violet-950/40 scale-[1.01]'
+                  : 'border-violet-500/30 hover:border-violet-500/60 bg-slate-950/40'
+              }`}
+            >
+              <div className="w-16 h-16 rounded-2xl bg-linear-to-tr from-violet-600/20 to-fuchsia-600/20 border border-violet-500/30 flex items-center justify-center text-violet-300 shadow-md">
+                <FolderOpen className="w-8 h-8 text-amber-300" />
+              </div>
 
-            <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-              <button
-                id="btn-pick-bios-folder"
-                onClick={handlePickDirectory}
-                className="px-6 py-3 rounded-xl font-bold text-xs text-white bg-linear-to-r from-violet-600 to-fuchsia-600 hover:from-violet-500 hover:to-fuchsia-500 shadow-lg shadow-violet-900/40 flex items-center gap-2 cursor-pointer transition border border-white/15"
-              >
-                <FolderOpen className="w-4 h-4 text-amber-300" />
-                <span>{language === 'de' ? 'BIOS-Ordner auswählen & scannen' : 'Select BIOS Folder & Scan'}</span>
-              </button>
+              <div className="space-y-1 max-w-md">
+                <h3 className="text-base font-bold text-white">
+                  {language === 'de' ? '1. Wo ist dein BIOS-Verzeichnis?' : '1. Where is your BIOS folder?'}
+                </h3>
+                <p className="text-xs text-slate-400">
+                  {language === 'de'
+                    ? 'Wähle deinen BIOS-Ordner aus. Wir scannen ihn, ermitteln exakte Prüfsummen und bereinigen ihn auf Wunsch direkt!'
+                    : 'Select your BIOS folder. We scan checksums and organize it directly!'}
+                </p>
+              </div>
 
-              <button
-                onClick={handlePickFiles}
-                className="px-5 py-3 rounded-xl font-bold text-xs text-slate-300 bg-slate-900/80 hover:bg-slate-800 border border-white/15 flex items-center gap-2 cursor-pointer transition shadow-xs"
-              >
-                <Upload className="w-4 h-4 text-violet-400" />
-                <span>{language === 'de' ? 'Einzelne Dateien auswählen' : 'Select Individual Files'}</span>
-              </button>
+              <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+                <button
+                  id="btn-pick-bios-folder"
+                  onClick={handlePickDirectory}
+                  className="px-6 py-3 rounded-xl font-bold text-xs text-white bg-linear-to-r from-violet-600 to-fuchsia-600 hover:from-violet-500 hover:to-fuchsia-500 shadow-lg shadow-violet-900/40 flex items-center gap-2 cursor-pointer transition border border-white/15"
+                >
+                  <FolderOpen className="w-4 h-4 text-amber-300" />
+                  <span>{language === 'de' ? 'BIOS-Ordner auswählen & scannen' : 'Select BIOS Folder & Scan'}</span>
+                </button>
+
+                <button
+                  onClick={handleOpenArchiveGlobal}
+                  className="px-5 py-3 rounded-xl font-bold text-xs text-amber-300 bg-linear-to-r from-indigo-950/80 to-violet-950/80 hover:from-indigo-900 hover:to-violet-900 border border-violet-500/40 flex items-center gap-2 cursor-pointer transition shadow-lg shadow-violet-950/50"
+                >
+                  <Globe className="w-4 h-4 text-amber-300" />
+                  <span>{language === 'de' ? '🌐 Fehlende BIOS auf Archive.org laden' : '🌐 Find BIOS on Archive.org'}</span>
+                </button>
+
+                <button
+                  onClick={handlePickFiles}
+                  className="px-5 py-3 rounded-xl font-bold text-xs text-slate-300 bg-slate-900/80 hover:bg-slate-800 border border-white/15 flex items-center gap-2 cursor-pointer transition shadow-xs"
+                >
+                  <Upload className="w-4 h-4 text-violet-400" />
+                  <span>{language === 'de' ? 'Einzelne Dateien auswählen' : 'Select Individual Files'}</span>
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -1104,8 +1396,8 @@ export const BiosStudioView: React.FC<BiosStudioViewProps> = ({
                         </div>
                       </div>
 
-                      {/* Readiness Pill */}
-                      <div className="text-right">
+                      {/* Readiness Pill & Quick Archive Button */}
+                      <div className="text-right flex flex-col sm:items-end gap-1.5">
                         <span
                           className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border shadow-xs ${
                             isComplete
@@ -1132,6 +1424,17 @@ export const BiosStudioView: React.FC<BiosStudioViewProps> = ({
                             </>
                           )}
                         </span>
+
+                        {!isComplete && (
+                          <button
+                            onClick={() => handleOpenArchiveSearchForSystem(sys.system)}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[10.5px] font-bold text-violet-200 hover:text-white bg-violet-950/60 hover:bg-violet-900/80 border border-violet-500/30 transition cursor-pointer"
+                            title={language === 'de' ? 'Sucht fehlende BIOS für dieses System auf Archive.org' : 'Find missing BIOS on Archive.org'}
+                          >
+                            <Globe className="w-3 h-3 text-amber-300" />
+                            <span>{language === 'de' ? 'Auf Archive.org suchen' : 'Find on Archive.org'}</span>
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -1190,10 +1493,20 @@ export const BiosStudioView: React.FC<BiosStudioViewProps> = ({
                                     </p>
                                   </div>
                                 ) : (
-                                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 bg-slate-900/60 px-2 py-0.5 rounded-lg border border-white/5">
-                                    <XCircle className="w-3.5 h-3.5" />
-                                    <span>{language === 'de' ? 'Fehlt' : 'Missing'}</span>
-                                  </span>
+                                  <div className="flex flex-col sm:items-end gap-1.5">
+                                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-400 bg-rose-950/40 px-2 py-0.5 rounded-lg border border-rose-500/20">
+                                      <XCircle className="w-3.5 h-3.5 text-rose-400" />
+                                      <span>{language === 'de' ? 'Fehlt' : 'Missing'}</span>
+                                    </span>
+                                    <button
+                                      onClick={() => handleOpenArchiveSearchForRequirement(req)}
+                                      className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-[10.5px] font-bold text-violet-200 hover:text-white bg-linear-to-r from-violet-600/80 to-indigo-600/80 hover:from-violet-500 hover:to-indigo-500 border border-violet-400/30 transition shadow-xs cursor-pointer"
+                                      title={language === 'de' ? `Sucht ${req.filename} auf Archive.org und lädt es herunter` : `Find ${req.filename} on Archive.org`}
+                                    >
+                                      <Globe className="w-3 h-3 text-amber-300" />
+                                      <span>{language === 'de' ? 'Aus Archive.org laden' : 'Get from Archive.org'}</span>
+                                    </button>
+                                  </div>
                                 )}
                               </div>
                             </div>
@@ -1580,6 +1893,21 @@ export const BiosStudioView: React.FC<BiosStudioViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Archive.org BIOS Search & Downloader Modal */}
+      <ArchiveBiosDownloaderModal
+        isOpen={isArchiveModalOpen}
+        onClose={() => setIsArchiveModalOpen(false)}
+        targetRequirement={selectedArchiveRequirement}
+        targetSystemCode={selectedArchiveSystemCode}
+        biosDirHandle={biosDirHandle}
+        onBiosSavedLocally={async (_filename, _file) => {
+          if (biosDirHandle) {
+            await rescanDirHandle(biosDirHandle);
+          }
+        }}
+        showToast={showToast}
+      />
     </div>
   );
 };

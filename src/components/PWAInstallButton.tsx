@@ -79,7 +79,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                 <img
                   src="/favicon.png"
                   alt="App Icon"
-                  className="w-12 h-12 rounded-xl border border-white/20 shadow-md p-1 bg-slate-950"
+                  className="w-14 h-14 object-contain drop-shadow-xl"
                 />
                 <div>
                   <h3 className="text-base font-bold text-white">

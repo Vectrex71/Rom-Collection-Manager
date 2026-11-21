@@ -1,8 +1,7 @@
 import React from 'react';
-import { Gamepad2, Sparkles, RotateCcw, Download, FolderOpen, Box, Disc, Cpu } from 'lucide-react';
+import { Gamepad2, Sparkles, RotateCcw, Download, FolderOpen, Box, Disc, Cpu, Image as ImageIcon, BookOpen } from 'lucide-react';
 import { RomFile } from '../types';
-import { useTranslation, Language } from '../i18n';
-import { PWAInstallButton } from './PWAInstallButton';
+import { useTranslation } from '../i18n';
 
 interface HeaderProps {
   folderName: string | null;
@@ -10,7 +9,10 @@ interface HeaderProps {
   multiDiscCount?: number;
   undoCount?: number;
   sideFileCount?: number;
+  coverSyncCount?: number;
   currentView?: 'manager' | 'landing' | 'cover3d' | 'bios';
+  collectionMode?: 'autopilot' | 'wizard' | 'catalog';
+  onToggleCollectionMode?: (mode: 'autopilot' | 'wizard' | 'catalog') => void;
   onToggleView?: (view: 'manager' | 'landing' | 'cover3d' | 'bios') => void;
   onOpenFolderPicker: () => void;
   onOpenAiEnhancer: () => void;
@@ -20,6 +22,7 @@ interface HeaderProps {
   onOpenUndoModal?: () => void;
   onOpenSideFileModal?: () => void;
   onOpenCover3dModal?: () => void;
+  onOpenCoverSyncModal?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -28,7 +31,10 @@ export const Header: React.FC<HeaderProps> = ({
   multiDiscCount = 0,
   undoCount = 0,
   sideFileCount = 0,
+  coverSyncCount = 0,
   currentView = 'manager',
+  collectionMode = 'autopilot',
+  onToggleCollectionMode,
   onToggleView,
   onOpenFolderPicker,
   onOpenAiEnhancer,
@@ -38,6 +44,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenUndoModal,
   onOpenSideFileModal,
   onOpenCover3dModal,
+  onOpenCoverSyncModal,
 }) => {
   const { language, setLanguage, t } = useTranslation();
   const duplicateCount = roms.filter((r) => r.isDuplicate && r.recommendedAction === 'delete').length;
@@ -51,24 +58,22 @@ export const Header: React.FC<HeaderProps> = ({
         {/* Left: Brand Lockup & Navigation */}
         <div className="flex items-center gap-3 sm:gap-4 min-w-0">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-linear-to-tr from-violet-600 via-fuchsia-600 to-amber-400 text-white flex items-center justify-center p-0.5 shadow-lg shadow-violet-900/40 border border-white/20 shrink-0 overflow-hidden">
-              <img src="/favicon.png" alt="ROM Manager" className="w-full h-full object-contain rounded-lg" />
-            </div>
+            <img
+              src="/favicon.png"
+              alt="ROM Collection Manager"
+              className="w-11 h-11 sm:w-12 sm:h-12 shrink-0 object-contain drop-shadow-xl hover:scale-105 transition-transform"
+            />
             <div className="hidden sm:flex flex-col">
-              <div className="flex items-center gap-1.5">
-                <h1 className="text-sm font-extrabold tracking-tight text-white shrink-0">
-                  {t('header.title')}
-                </h1>
-                <span className="text-[10px] font-mono font-semibold px-1.5 py-0.2 rounded-md bg-violet-500/20 text-violet-300 border border-violet-500/30">
-                  1G1R
-                </span>
-              </div>
+              <h1 className="text-sm font-extrabold tracking-tight text-white shrink-0">
+                {t('header.title')}
+              </h1>
             </div>
           </div>
 
           {/* Navigation View Switcher */}
           {onToggleView && (
             <nav className="inline-flex rounded-xl p-1 bg-slate-950/60 backdrop-blur-xl border border-white/10 text-xs shadow-inner">
+              {/* 1. FUNKTIONEN (Hauptseite - ganz links) */}
               <button
                 id="nav-tab-landing"
                 onClick={() => onToggleView('landing')}
@@ -78,21 +83,28 @@ export const Header: React.FC<HeaderProps> = ({
                     : 'text-slate-300 hover:text-white hover:bg-white/5'
                 }`}
               >
-                <Sparkles className={`w-3.5 h-3.5 ${currentView === 'landing' ? 'text-amber-300 animate-pulse' : 'text-slate-400'}`} />
+                <BookOpen className={`w-3.5 h-3.5 ${currentView === 'landing' ? 'text-violet-200' : 'text-slate-400'}`} />
                 <span>{t('header.nav.features')}</span>
               </button>
+
+              {/* 2. SAMMLUNG */}
               <button
-                id="nav-tab-manager"
-                onClick={() => onToggleView('manager')}
+                id="nav-tab-collection"
+                onClick={() => {
+                  onToggleView('manager');
+                  if (onToggleCollectionMode) onToggleCollectionMode('autopilot');
+                }}
                 className={`px-3 py-1.2 rounded-lg font-medium transition-all duration-200 cursor-pointer flex items-center gap-1.5 ${
                   currentView === 'manager'
                     ? 'bg-linear-to-r from-violet-600 to-fuchsia-600 text-white font-bold shadow-md shadow-violet-900/40 border border-white/15'
                     : 'text-slate-300 hover:text-white hover:bg-white/5'
                 }`}
               >
-                <Gamepad2 className={`w-3.5 h-3.5 ${currentView === 'manager' ? 'text-white' : 'text-slate-400'}`} />
+                <Gamepad2 className={`w-3.5 h-3.5 ${currentView === 'manager' ? 'text-amber-300' : 'text-slate-400'}`} />
                 <span>{t('header.nav.collection')}</span>
               </button>
+
+              {/* 3. COVER 3D */}
               <button
                 id="nav-tab-cover3d"
                 onClick={() => onToggleView('cover3d')}
@@ -105,6 +117,8 @@ export const Header: React.FC<HeaderProps> = ({
                 <Box className={`w-3.5 h-3.5 ${currentView === 'cover3d' ? 'text-rose-200' : 'text-slate-400'}`} />
                 <span>{t('header.nav.cover3d')}</span>
               </button>
+
+              {/* 4. BIOS */}
               <button
                 id="nav-tab-bios"
                 onClick={() => onToggleView('bios')}
@@ -162,38 +176,31 @@ export const Header: React.FC<HeaderProps> = ({
                 </button>
               )}
 
+              {/* Action Tools for active collection */}
               {onOpenExportModal && (
                 <button
                   id="btn-open-export-modal"
                   onClick={onOpenExportModal}
-                  className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-900/60 hover:bg-slate-800 text-slate-200 border border-white/10 hover:border-white/20 backdrop-blur-md transition-all cursor-pointer flex items-center gap-1.5 shadow-xs"
+                  className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-900/60 hover:bg-slate-800 text-slate-200 border border-white/10 transition-all cursor-pointer flex items-center gap-1.5"
                   title={t('header.exportTitle')}
                 >
                   <Download className="w-3.5 h-3.5 text-emerald-400" />
-                  <span className="hidden sm:inline">{t('header.export')}</span>
+                  <span className="hidden md:inline">{t('header.export')}</span>
                 </button>
               )}
-
-              <button
-                id="btn-open-ai-enhancer"
-                onClick={onOpenAiEnhancer}
-                className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-indigo-950/60 hover:bg-indigo-900/80 text-indigo-200 border border-indigo-500/30 hover:border-indigo-400/50 backdrop-blur-md transition-all cursor-pointer flex items-center gap-1.5 shadow-xs"
-                title={t('header.aiRenameTitle')}
-              >
-                <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                <span className="hidden sm:inline">{t('header.aiRename')}</span>
-              </button>
 
               {onOpenSideFileModal && sideFileCount > 0 && (
                 <button
                   id="btn-open-side-files-modal"
                   onClick={onOpenSideFileModal}
-                  className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-amber-950/50 hover:bg-amber-900/70 text-amber-300 border border-amber-500/30 transition-all cursor-pointer flex items-center gap-1 shadow-xs"
+                  className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-amber-950/50 hover:bg-amber-900/70 text-amber-300 border border-amber-500/30 transition-all cursor-pointer flex items-center gap-1.5"
                   title={t('header.sideFilesTitle')}
                 >
                   <FolderOpen className="w-3.5 h-3.5 text-amber-400" />
-                  <span className="hidden md:inline">{t('header.sideFiles', { count: sideFileCount })}</span>
-                  <span className="md:hidden">({sideFileCount})</span>
+                  <span className="hidden md:inline">Side-Files</span>
+                  <span className="bg-amber-500/20 px-1.5 py-0.2 rounded-full text-[10px] font-bold">
+                    {sideFileCount}
+                  </span>
                 </button>
               )}
 
@@ -201,28 +208,35 @@ export const Header: React.FC<HeaderProps> = ({
                 <button
                   id="btn-open-multi-disc-modal"
                   onClick={onOpenMultiDiscModal}
-                  className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-fuchsia-950/60 hover:bg-fuchsia-900/80 text-fuchsia-200 border border-fuchsia-500/30 hover:border-fuchsia-400/50 backdrop-blur-md transition-all cursor-pointer flex items-center gap-1.5 shadow-xs"
+                  className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-violet-950/60 hover:bg-violet-900/80 text-violet-200 border border-violet-500/30 transition-all cursor-pointer flex items-center gap-1.5"
                   title={t('header.multiDiscTitle')}
                 >
-                  <Disc className="w-3.5 h-3.5 text-fuchsia-300" />
-                  <span className="hidden sm:inline">{t('header.multiDisc')}</span>
-                  <span className="bg-fuchsia-500/20 px-1.5 py-0.2 rounded-full text-[10px]">
+                  <Disc className="w-3.5 h-3.5 text-violet-300" />
+                  <span className="hidden md:inline">Multi-Disk</span>
+                  <span className="bg-violet-500/20 px-1.5 py-0.2 rounded-full text-[10px] font-bold">
                     {multiDiscCount}
                   </span>
+                </button>
+              )}
+
+              {onOpenCoverSyncModal && (
+                <button
+                  id="btn-open-cover-sync-modal"
+                  onClick={onOpenCoverSyncModal}
+                  className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-cyan-950/60 hover:bg-cyan-900/80 text-cyan-200 border border-cyan-500/30 transition-all cursor-pointer flex items-center gap-1.5"
+                  title={t('header.coverSyncTitle')}
+                >
+                  <ImageIcon className="w-3.5 h-3.5 text-cyan-300" />
+                  <span className="hidden md:inline">Cover-Sync</span>
                 </button>
               )}
 
               <button
                 id="btn-open-organize-modal"
                 onClick={onOpenOrganizeModal}
-                className="px-3 py-1.5 rounded-lg text-xs font-bold bg-linear-to-r from-violet-600 to-fuchsia-600 hover:from-violet-500 hover:to-fuchsia-500 text-white shadow-md shadow-violet-900/40 hover:shadow-violet-900/60 border border-white/20 transition-all cursor-pointer flex items-center gap-1.5"
+                className="px-3 py-1.5 rounded-lg text-xs font-bold bg-violet-600 hover:bg-violet-500 text-white border border-white/20 transition-all cursor-pointer flex items-center gap-1.5 shadow-sm"
               >
                 <span>{t('header.organize')}</span>
-                {unorganizedCount > 0 && (
-                  <span className="bg-white/20 px-1.5 py-0.2 rounded-full text-[10px]">
-                    {unorganizedCount}
-                  </span>
-                )}
               </button>
             </>
           )}
@@ -234,12 +248,9 @@ export const Header: React.FC<HeaderProps> = ({
               className="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-900/60 hover:bg-slate-800 text-slate-200 border border-white/10 hover:border-white/20 backdrop-blur-md transition-all cursor-pointer flex items-center gap-1.5"
             >
               <FolderOpen className="w-3.5 h-3.5 text-slate-300" />
-              <span>{folderName ? t('header.rescan') : t('header.scanFolder')}</span>
+              <span>{folderName ? (language === 'de' ? 'Ordner wechseln' : 'Change Folder') : t('header.scanFolder')}</span>
             </button>
           )}
-
-          {/* PWA In-App Install Button */}
-          <PWAInstallButton />
 
           {/* Language Flag Switcher (D / E) */}
           <div

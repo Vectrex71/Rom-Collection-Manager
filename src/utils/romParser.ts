@@ -1,5 +1,5 @@
 import { PlatformCode, RomFile, DiscInfo, RegionPreference, EditionType } from '../types';
-import { getPlatformByExtension, getPlatformMetadata } from '../data/platformsData';
+import { getPlatformByExtension, getPlatformMetadata, getPlatformByFolder } from '../data/platformsData';
 import { TOP_200_ROMS } from '../data/topRomsData';
 import { isArcadePlatform, getArcadeTitle } from '../data/arcadeGamesData';
 
@@ -228,16 +228,43 @@ export function detectPlatform(
     folderSegments.push(rootFolderName);
   }
 
+  // 2. Check exact Batocera / RetroPie / Frontend folder matches first
+  for (const seg of folderSegments) {
+    const matchedByFolder = getPlatformByFolder(seg);
+    if (matchedByFolder) return matchedByFolder;
+  }
+
   // Helper: check if any directory segment matches platform regex using word boundary
   const matchFolder = (regex: RegExp) => folderSegments.some((seg) => regex.test(seg));
 
   // 3. FOLDER HEURISTICS
   // Specific computer/console systems are checked first!
   // Commodore
+  if (matchFolder(/(^|[\s_.-])(vic-?20|vic20|commodore\s*vic-?20)($|[\s_.-])/i)) return 'VIC20';
+  if (matchFolder(/(^|[\s_.-])(c128|commodore\s*128)($|[\s_.-])/i)) return 'C128';
+  if (matchFolder(/(^|[\s_.-])(c16|commodore\s*16)($|[\s_.-])/i)) return 'COMMODORE_C16';
+  if (matchFolder(/(^|[\s_.-])(pet|cbm|commodore\s*pet)($|[\s_.-])/i)) return 'COMMODORE_PET';
+  if (matchFolder(/(^|[\s_.-])(plus4|plus-4|plus\s*4)($|[\s_.-])/i)) return 'PLUS4';
   if (matchFolder(/(^|[\s_.-])(amiga\s*cd32|cd32)($|[\s_.-])/i)) return 'AMIGA_CD32';
   if (matchFolder(/(^|[\s_.-])(cdtv|commodore\s*cdtv)($|[\s_.-])/i)) return 'COMMODORE_CDTV';
   if (matchFolder(/(^|[\s_.-])(c64|commodore\s*64)($|[\s_.-])/i)) return 'C64';
   if (matchFolder(/(^|[\s_.-])(amiga|amiga500|amiga1200|amiga2000|amiga4000|commodore\s*amiga)($|[\s_.-])/i)) return 'AMIGA';
+
+  // Philips & 3DO
+  if (matchFolder(/(^|[\s_.-])(3do|panasonic\s*3do)($|[\s_.-])/i)) return 'PANASONIC_3DO';
+  if (matchFolder(/(^|[\s_.-])(cdi|philips\s*cd-?i)($|[\s_.-])/i)) return 'PHILIPS_CDI';
+
+  // Apple & Tandy
+  if (matchFolder(/(^|[\s_.-])(apple2gs|apple\s*2gs|apple\s*iigs)($|[\s_.-])/i)) return 'APPLE_2GS';
+  if (matchFolder(/(^|[\s_.-])(apple2|apple\s*ii|apple\s*2)($|[\s_.-])/i)) return 'APPLE_2';
+  if (matchFolder(/(^|[\s_.-])(macintosh|mac68k|apple\s*mac)($|[\s_.-])/i)) return 'MACINTOSH';
+  if (matchFolder(/(^|[\s_.-])(coco|tandy\s*coco|trs-80\s*coco|color\s*computer)($|[\s_.-])/i)) return 'TANDY_COCO';
+  if (matchFolder(/(^|[\s_.-])(bbcmicro|bbc\s*micro)($|[\s_.-])/i)) return 'BBC_MICRO';
+  if (matchFolder(/(^|[\s_.-])(electron|acorn\s*electron)($|[\s_.-])/i)) return 'ACORN_ELECTRON';
+
+  // Atomiswave & Arcade
+  if (matchFolder(/(^|[\s_.-])(atomiswave|awave|sammy\s*atomiswave)($|[\s_.-])/i)) return 'ATOMISWAVE';
+  if (matchFolder(/(^|[\s_.-])(mvs|neogeo\s*mvs|neo-geo\s*mvs)($|[\s_.-])/i)) return 'NEOGEO_MVS';
 
   // Amstrad
   if (matchFolder(/(^|[\s_.-])(gx4000|amstrad\s*gx4000)($|[\s_.-])/i)) return 'AMSTRAD_GX4000';
@@ -297,6 +324,7 @@ export function detectPlatform(
   if (matchFolder(/(^|[\s_.-])(pce|pc\s*engine|turbografx|tg16)($|[\s_.-])/i)) return 'PCE';
 
   // Nintendo
+  if (matchFolder(/(^|[\s_.-])(fds|famicom\s*disk\s*system)($|[\s_.-])/i)) return 'FDS';
   if (matchFolder(/(^|[\s_.-])(3ds|nintendo\s*3ds)($|[\s_.-])/i)) return 'N3DS';
   if (matchFolder(/(^|[\s_.-])(nds|nintendo\s*ds)($|[\s_.-])/i)) return 'NDS';
   if (matchFolder(/(^|[\s_.-])(game\s*boy\s*advance|gba|gameboy\s*advance)($|[\s_.-])/i)) return 'GBA';
@@ -325,6 +353,7 @@ export function detectPlatform(
   if (matchFolder(/(^|[\s_.-])(sg-?1000|sega\s*sg-?1000)($|[\s_.-])/i)) return 'SG_1000';
   if (matchFolder(/(^|[\s_.-])(saturn|sega\s*saturn)($|[\s_.-])/i)) return 'SATURN';
   if (matchFolder(/(^|[\s_.-])(dreamcast|sega\s*dreamcast|dc)($|[\s_.-])/i)) return 'DREAMCAST';
+  if (matchFolder(/(^|[\s_.-])(pico|sega\s*pico)($|[\s_.-])/i)) return 'SEGA_PICO';
   if (matchFolder(/(^|[\s_.-])(genesis|megadrive|mega\s*drive|smd)($|[\s_.-])/i)) return 'GENESIS';
 
   // SNK Neo Geo
@@ -334,6 +363,7 @@ export function detectPlatform(
   if (matchFolder(/(^|[\s_.-])(neogeo|neo\s*geo)($|[\s_.-])/i)) return 'NEOGEO';
 
   // Sony PlayStation
+  if (matchFolder(/(^|[\s_.-])(pocketstation|pocket\s*station)($|[\s_.-])/i)) return 'POCKETSTATION';
   if (matchFolder(/(^|[\s_.-])(ps\s*vita|psvita|playstation\s*vita)($|[\s_.-])/i)) return 'PS_VITA';
   if (matchFolder(/(^|[\s_.-])(psp\s*minis|playstation\s*minis)($|[\s_.-])/i)) return 'PS_MINIS';
   if (matchFolder(/(^|[\s_.-])(psp|playstation\s*portable)($|[\s_.-])/i)) return 'PSP';

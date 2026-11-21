@@ -185,6 +185,108 @@ Respond with ONLY valid JSON:
     }
   });
 
+  // Archive.org BIOS Search Endpoint
+  app.get("/api/bios/archive/search", async (req, res) => {
+    try {
+      const query = String(req.query.query || "").trim();
+      const filename = String(req.query.filename || "").trim();
+      const system = String(req.query.system || "").trim();
+
+      if (!query && !filename) {
+        return res.status(400).json({ error: "Suchbegriff oder Dateiname erforderlich." });
+      }
+
+      // Build clean search query for archive.org
+      const searchTerm = filename || query;
+      const cleanTerm = searchTerm.replace(/[^a-zA-Z0-9._ -]/g, "");
+      
+      const archiveUrl = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(
+        cleanTerm
+      )}+AND+(mediatype:software+OR+mediatype:data)&fl[]=identifier,title,description,downloads&sort[]=downloads+desc&rows=15&output=json`;
+
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 8000);
+
+      const resp = await fetch(archiveUrl, {
+        signal: controller.signal,
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) RetroArch-BIOS-Manager/1.0",
+        },
+      });
+      clearTimeout(timeoutId);
+
+      if (!resp.ok) {
+        return res.json({ results: [] });
+      }
+
+      const data: any = await resp.json();
+      const docs = data?.response?.docs || [];
+
+      // Format results
+      const results = docs.map((doc: any) => ({
+        identifier: doc.identifier,
+        title: doc.title || doc.identifier,
+        downloads: doc.downloads || 0,
+        description: doc.description || "",
+        archiveUrl: `https://archive.org/details/${doc.identifier}`,
+        downloadUrl: `https://archive.org/download/${doc.identifier}`,
+      }));
+
+      res.json({ results });
+    } catch (err: any) {
+      console.error("Archive.org search error:", err?.message || err);
+      res.json({ results: [], error: err?.message });
+    }
+  });
+
+  // Archive.org BIOS Download Proxy (avoids CORS restrictions and SSL redirect issues)
+  app.get("/api/bios/archive/download-proxy", async (req, res) => {
+    try {
+      const targetUrl = String(req.query.url || "").trim();
+      const downloadFilename = String(req.query.filename || "bios.bin").trim();
+
+      if (!targetUrl || (!targetUrl.startsWith("https://archive.org/") && !targetUrl.includes(".archive.org/"))) {
+        return res.status(400).json({ error: "Ungültige Archive.org URL." });
+      }
+
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 60000);
+
+      const fetchResp = await fetch(targetUrl, {
+        signal: controller.signal,
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        },
+      });
+      clearTimeout(timeoutId);
+
+      if (!fetchResp.ok || !fetchResp.body) {
+        return res.status(fetchResp.status || 502).json({
+          error: `Archive.org Server antwortete mit Fehlercode ${fetchResp.status}`,
+        });
+      }
+
+      // Set headers for file download
+      res.setHeader("Content-Disposition", `attachment; filename="${encodeURIComponent(downloadFilename)}"`);
+      res.setHeader("Content-Type", fetchResp.headers.get("content-type") || "application/octet-stream");
+      const contentLength = fetchResp.headers.get("content-length");
+      if (contentLength) {
+        res.setHeader("Content-Length", contentLength);
+      }
+
+      // Convert web readable stream to Node stream and pipe
+      const { Readable } = await import("stream");
+      // @ts-ignore
+      const nodeStream = Readable.fromWeb(fetchResp.body as any);
+      nodeStream.pipe(res);
+    } catch (err: any) {
+      console.error("Archive.org download proxy error:", err);
+      if (!res.headersSent) {
+        res.status(500).json({ error: "Fehler beim Herunterladen von Archive.org: " + (err.message || String(err)) });
+      }
+    }
+  });
+
   // Vite middleware for development
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({

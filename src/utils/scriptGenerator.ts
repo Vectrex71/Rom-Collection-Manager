@@ -1,5 +1,6 @@
 import { OrganizeActionItem, RomFile, MultiDiscSet } from '../types';
 import { sanitizeFolderName } from './multiDiscManager';
+import { CoverSyncItem } from './coverSyncManager';
 
 /**
  * Generates a safe, well-commented PowerShell script (.ps1) for Windows users
@@ -8,7 +9,8 @@ export function generatePowerShellScript(
   actions: OrganizeActionItem[],
   duplicateDeletions: RomFile[],
   multiDiscSets: MultiDiscSet[] = [],
-  useSubfoldersForDiscs: boolean = true
+  useSubfoldersForDiscs: boolean = true,
+  coverSyncItems: CoverSyncItem[] = []
 ): string {
   const lines: string[] = [
     '# ==========================================================================',
@@ -66,6 +68,41 @@ export function generatePowerShellScript(
     lines.push('} else {');
     lines.push(`    Write-Host "Quelldatei nicht gefunden: ${src}" -ForegroundColor Red`);
     lines.push('}');
+
+    // Synchronize matching cover art if ROM was renamed
+    const oldBase = act.rom.filename.replace(/\.[a-z0-9]+$/i, '');
+    const newBase = act.cleanFilename.replace(/\.[a-z0-9]+$/i, '');
+    if (oldBase !== newBase || act.associatedCover) {
+      const covExts = ['.png', '.jpg', '.jpeg', '.webp'];
+      const searchDirs = [
+        'covers',
+        'media\\covers',
+        'media\\boxart',
+        'images',
+        'named_boxarts',
+        act.targetFolder ? `${act.targetFolder}\\covers` : '',
+      ].filter(Boolean);
+
+      if (act.associatedCover) {
+        const cSrc = act.associatedCover.currentCoverPath.replace(/\//g, '\\');
+        const cDest = act.associatedCover.newCoverPath.replace(/\//g, '\\');
+        lines.push(`if (Test-Path -LiteralPath "${cSrc}") {`);
+        lines.push(`    Write-Host "Sync Cover: ${cSrc} -> ${cDest}" -ForegroundColor Cyan`);
+        lines.push(`    if (-not $DryRun) { Move-Item -LiteralPath "${cSrc}" -Destination "${cDest}" -Force }`);
+        lines.push('}');
+      } else {
+        for (const dir of searchDirs) {
+          for (const ext of covExts) {
+            const oldCover = `${dir}\\${oldBase}${ext}`;
+            const newCover = `${dir}\\${newBase}${ext}`;
+            lines.push(`if (Test-Path -LiteralPath "${oldCover}") {`);
+            lines.push(`    Write-Host "Sync Cover: ${oldCover} -> ${newCover}" -ForegroundColor Cyan`);
+            lines.push(`    if (-not $DryRun) { Rename-Item -LiteralPath "${oldCover}" -NewName "${newBase}${ext}" -Force }`);
+            lines.push('}');
+          }
+        }
+      }
+    }
   }
 
   // 3. Multi-Disk / Multi-CD Sets & M3U Playlists
@@ -133,6 +170,24 @@ export function generatePowerShellScript(
     }
   }
 
+  // 5. Covers & Artwork 1:1 synchronisieren
+  if (coverSyncItems && coverSyncItems.length > 0) {
+    const toRename = coverSyncItems.filter(
+      (c) => (c.status === 'needs_rename' || c.status === 'fuzzy_matched') && c.selected && c.originalCoverFilename !== c.targetCoverFilename
+    );
+    if (toRename.length > 0) {
+      lines.push('', '# 5. Covers & Artwork 1:1 nach ROM-Namen umbenennen');
+      for (const cov of toRename) {
+        const srcWin = cov.originalCoverPath.replace(/\//g, '\\');
+        const destName = cov.targetCoverFilename;
+        lines.push(`if (Test-Path -LiteralPath "${srcWin}") {`);
+        lines.push(`    Write-Host "Sync Cover: ${cov.originalCoverFilename} -> ${destName}" -ForegroundColor Cyan`);
+        lines.push(`    if (-not $DryRun) { Rename-Item -LiteralPath "${srcWin}" -NewName "${destName}" -Force }`);
+        lines.push('}');
+      }
+    }
+  }
+
   lines.push('', 'Write-Host "Bereinigung, Multi-Disk Playlists und Organisation abgeschlossen!" -ForegroundColor Cyan');
 
   return lines.join('\r\n');
@@ -145,7 +200,8 @@ export function generateBashScript(
   actions: OrganizeActionItem[],
   duplicateDeletions: RomFile[],
   multiDiscSets: MultiDiscSet[] = [],
-  useSubfoldersForDiscs: boolean = true
+  useSubfoldersForDiscs: boolean = true,
+  coverSyncItems: CoverSyncItem[] = []
 ): string {
   const lines: string[] = [
     '#!/usr/bin/env bash',
@@ -185,6 +241,41 @@ export function generateBashScript(
     lines.push(`  echo "Verschiebe: ${src} -> ${dest}"`);
     lines.push(`  mv -n "${src}" "${dest}"`);
     lines.push('fi');
+
+    // Synchronize matching cover art if ROM was renamed
+    const oldBase = act.rom.filename.replace(/\.[a-z0-9]+$/i, '');
+    const newBase = act.cleanFilename.replace(/\.[a-z0-9]+$/i, '');
+    if (oldBase !== newBase || act.associatedCover) {
+      const covExts = ['.png', '.jpg', '.jpeg', '.webp'];
+      const searchDirs = [
+        'covers',
+        'media/covers',
+        'media/boxart',
+        'images',
+        'named_boxarts',
+        act.targetFolder ? `${act.targetFolder}/covers` : '',
+      ].filter(Boolean);
+
+      if (act.associatedCover) {
+        const cSrc = act.associatedCover.currentCoverPath;
+        const cDest = act.associatedCover.newCoverPath;
+        lines.push(`if [ -f "${cSrc}" ]; then`);
+        lines.push(`  echo "Sync Cover: ${cSrc} -> ${cDest}"`);
+        lines.push(`  mv -n "${cSrc}" "${cDest}"`);
+        lines.push('fi');
+      } else {
+        for (const dir of searchDirs) {
+          for (const ext of covExts) {
+            const oldCover = `${dir}/${oldBase}${ext}`;
+            const newCover = `${dir}/${newBase}${ext}`;
+            lines.push(`if [ -f "${oldCover}" ]; then`);
+            lines.push(`  echo "Sync Cover: ${oldCover} -> ${newCover}"`);
+            lines.push(`  mv -n "${oldCover}" "${newCover}"`);
+            lines.push('fi');
+          }
+        }
+      }
+    }
   }
 
   // 3. Multi-Disk Sets & M3U Playlists
@@ -235,6 +326,22 @@ export function generateBashScript(
     }
   }
 
+  // 5. Covers & Artwork 1:1 synchronisieren
+  if (coverSyncItems && coverSyncItems.length > 0) {
+    const toRename = coverSyncItems.filter(
+      (c) => (c.status === 'needs_rename' || c.status === 'fuzzy_matched') && c.selected && c.originalCoverFilename !== c.targetCoverFilename
+    );
+    if (toRename.length > 0) {
+      lines.push('', '# 5. Covers & Artwork 1:1 synchronisieren');
+      for (const cov of toRename) {
+        lines.push(`if [ -f "${cov.originalCoverPath}" ]; then`);
+        lines.push(`  echo "Sync Cover: ${cov.originalCoverFilename} -> ${cov.targetCoverFilename}"`);
+        lines.push(`  mv -n "${cov.originalCoverPath}" "${cov.targetCoverPath}"`);
+        lines.push('fi');
+      }
+    }
+  }
+
   lines.push('', 'echo "ROM Organisation & M3U Playlists erfolgreich abgeschlossen!"');
 
   return lines.join('\n');
@@ -247,7 +354,8 @@ export function generateBatchScript(
   actions: OrganizeActionItem[],
   duplicateDeletions: RomFile[],
   multiDiscSets: MultiDiscSet[] = [],
-  useSubfoldersForDiscs: boolean = true
+  useSubfoldersForDiscs: boolean = true,
+  coverSyncItems: CoverSyncItem[] = []
 ): string {
   const lines: string[] = [
     '@echo off',
@@ -289,6 +397,38 @@ export function generateBatchScript(
     lines.push(`        move /Y "${src}" "${dest}" >nul`);
     lines.push(`    )`);
     lines.push(`)`);
+
+    // Synchronize matching cover art if ROM was renamed
+    const oldBase = act.rom.filename.replace(/\.[a-z0-9]+$/i, '');
+    const newBase = act.cleanFilename.replace(/\.[a-z0-9]+$/i, '');
+    if (oldBase !== newBase || act.associatedCover) {
+      const covExts = ['.png', '.jpg', '.jpeg', '.webp'];
+      const searchDirs = [
+        'covers',
+        'media\\covers',
+        'media\\boxart',
+        'images',
+        'named_boxarts',
+        act.targetFolder ? `${act.targetFolder}\\covers` : '',
+      ].filter(Boolean);
+
+      if (act.associatedCover) {
+        const cSrc = act.associatedCover.currentCoverPath.replace(/\//g, '\\');
+        const cDest = act.associatedCover.newCoverFilename;
+        lines.push(`if exist "${cSrc}" (`);
+        lines.push(`    ren "${cSrc}" "${cDest}" >nul 2>nul`);
+        lines.push(`)`);
+      } else {
+        for (const dir of searchDirs) {
+          for (const ext of covExts) {
+            const oldCover = `${dir}\\${oldBase}${ext}`;
+            lines.push(`if exist "${oldCover}" (`);
+            lines.push(`    ren "${oldCover}" "${newBase}${ext}" >nul 2>nul`);
+            lines.push(`)`);
+          }
+        }
+      }
+    }
   }
 
   if (multiDiscSets.length > 0) {
@@ -336,6 +476,24 @@ export function generateBatchScript(
     for (const dup of duplicateDeletions) {
       const src = dup.originalPath.replace(/\//g, '\\');
       lines.push(`if exist "${src}" move /Y "${src}" "_Duplicates\\" >nul`);
+    }
+  }
+
+  // 5. Covers & Artwork 1:1 synchronisieren
+  if (coverSyncItems && coverSyncItems.length > 0) {
+    const toRename = coverSyncItems.filter(
+      (c) => (c.status === 'needs_rename' || c.status === 'fuzzy_matched') && c.selected && c.originalCoverFilename !== c.targetCoverFilename
+    );
+    if (toRename.length > 0) {
+      lines.push('', 'echo 5. Covers & Artwork 1:1 synchronisieren...');
+      for (const cov of toRename) {
+        const srcWin = cov.originalCoverPath.replace(/\//g, '\\');
+        const destName = cov.targetCoverFilename;
+        lines.push(`if exist "${srcWin}" (`);
+        lines.push(`    echo [COVER SYNC] "${cov.originalCoverFilename}" -^> "${destName}"`);
+        lines.push(`    ren "${srcWin}" "${destName}" >nul 2>&1`);
+        lines.push(`)`);
+      }
     }
   }
 

@@ -87,6 +87,87 @@ export type PlatformCode =
   | 'TIGER'
   | 'SUPERVISION'
   | 'XBOX'
+  // Expanded Systems (Batocera / RetroPie / OnionOS / ES)
+  | 'VIC20'
+  | 'WII_U'
+  | 'SWITCH'
+  | 'PCFX'
+  | 'PLUS4'
+  | 'PC88'
+  | 'PC98'
+  | 'SHARP_X1'
+  | 'VSMILE'
+  | 'WASM4'
+  | 'WINDOWS_3X'
+  | 'WINDOWS_9X'
+  | 'VIRCON32'
+  | 'TI99'
+  | 'THOMSON_TO8'
+  | 'UZEBOX'
+  | 'SUPER_ACAN'
+  | 'DRAGON32'
+  | 'SOLARUS'
+  | 'SPECTRAVIDEO'
+  | 'SEGA_STV'
+  | 'SUFAMI_TURBO'
+  | 'SATELLAVIEW'
+  | 'CASIO_PV1000'
+  | 'PORTMASTER'
+  | 'PRIMEHACK'
+  | 'ORIC'
+  | 'PALM_OS'
+  | 'MUGEN'
+  | 'N64DD'
+  | 'MSX1'
+  | 'MSX2'
+  | 'MSX_TURBO_R'
+  | 'MULTIVISION'
+  | 'TRIFORCE'
+  | 'ZMACHINE'
+  | 'QUAKE'
+  | 'SCV'
+  | 'SUPER_GAME_BOY'
+  | 'SUPER_FAMICOM'
+  | 'SNES_NA'
+  | 'SEGA_32X_JP'
+  | 'SEGA_32X_NA'
+  | 'SATURN_JP'
+  | 'NEOGEO_CD_JP'
+  // Added requested and missing systems
+  | 'PHILIPS_CDI'
+  | 'FDS'
+  | 'ATOMISWAVE'
+  | 'APPLE_2'
+  | 'APPLE_2GS'
+  | 'MACINTOSH'
+  | 'TANDY_COCO'
+  | 'BBC_MICRO'
+  | 'ACORN_ELECTRON'
+  | 'SEGA_PICO'
+  | 'CHANNEL_F'
+  | 'ARCADIA_2001'
+  | 'ASTROCADE'
+  | 'FM_TOWNS'
+  | 'FM_TOWNS_MARTY'
+  | 'BANDAI_PLAYDIA'
+  | 'BANDAI_PIPPIN'
+  | 'CASIO_LOOPY'
+  | 'C128'
+  | 'COMMODORE_C16'
+  | 'COMMODORE_PET'
+  | 'SINCLAIR_QL'
+  | 'SAM_COUPE'
+  | 'EASYRPG'
+  | 'POCKETSTATION'
+  | 'ENTERPRISE_64'
+  | 'MATTEL_AQUARIUS'
+  | 'JUPITER_ACE'
+  | 'CAMPUTERS_LYNX'
+  | 'VTECH_CREATIVISION'
+  | 'GAME_MASTER'
+  | 'NEOGEO_MVS'
+  | 'CHICHIRO'
+  | 'LINDBERGH'
   | 'OTHER';
 
 export type RomGenre =
@@ -192,6 +273,8 @@ export interface PlatformMetadata {
   shortCode: string;
   extensions: string[];
   targetFolder: string;
+  batoceraFolder?: string;
+  folderAliases?: string[];
   accentColor: string;
   badgeBg: string;
 }
@@ -217,6 +300,13 @@ export interface OrganizeActionItem {
   status: 'pending' | 'processing' | 'done' | 'failed' | 'skipped';
   error?: string;
   selected: boolean;
+  associatedCover?: {
+    currentCoverPath: string;
+    newCoverPath: string;
+    coverFilename: string;
+    newCoverFilename: string;
+    exists: boolean;
+  };
 }
 
 export interface AiAnalyzeResult {

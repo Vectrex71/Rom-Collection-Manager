@@ -24,6 +24,7 @@ import { RomFile } from '../types';
 import { deleteRomDirect, moveOrRenameRomDirect } from '../utils/fileSystem';
 import { downloadScriptFile } from '../utils/multiDiscManager';
 import { useTranslation } from '../i18n';
+import { ConfirmDialog } from './ConfirmDialog';
 
 interface SideFileCleanupModalProps {
   isOpen: boolean;
@@ -47,6 +48,7 @@ export const SideFileCleanupModal: React.FC<SideFileCleanupModalProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
   const [progress, setProgress] = useState<{ current: number; total: number } | null>(null);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
   // Initial detection
   const detectedSideFiles = useMemo(() => {
@@ -172,19 +174,7 @@ export const SideFileCleanupModal: React.FC<SideFileCleanupModalProps> = ({
   // Execution: Permanent Delete
   const handleExecuteDelete = async () => {
     if (selectedItems.length === 0) return;
-    const confirmMsg =
-      language === 'de'
-        ? `Möchtest du wirklich ${selectedItems.length} Begleit- und Cache-Dateien (${formatBytes(
-            totalSelectedBytes
-          )}) unwiderruflich löschen?`
-        : `Do you really want to permanently delete ${selectedItems.length} side and cache files (${formatBytes(
-            totalSelectedBytes
-          )})?`;
-
-    if (!window.confirm(confirmMsg)) {
-      return;
-    }
-
+    setShowDeleteConfirm(false);
     setIsProcessing(true);
     let successCount = 0;
 
@@ -457,7 +447,7 @@ export const SideFileCleanupModal: React.FC<SideFileCleanupModalProps> = ({
 
             {/* Permanent Delete Option */}
             <button
-              onClick={handleExecuteDelete}
+              onClick={() => setShowDeleteConfirm(true)}
               disabled={selectedItems.length === 0 || isProcessing}
               className="px-4 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white shadow-md shadow-rose-900/30 transition cursor-pointer flex items-center gap-1.5 disabled:opacity-40"
             >
@@ -467,6 +457,24 @@ export const SideFileCleanupModal: React.FC<SideFileCleanupModalProps> = ({
           </div>
         </div>
       </div>
+
+      <ConfirmDialog
+        isOpen={showDeleteConfirm}
+        title={language === 'de' ? 'Begleitdateien endgültig löschen' : 'Permanently Delete Side Files'}
+        message={
+          language === 'de'
+            ? `Möchtest du wirklich ${selectedItems.length} Begleit- und Cache-Dateien (${formatBytes(
+                totalSelectedBytes
+              )}) unwiderruflich löschen?`
+            : `Do you really want to permanently delete ${selectedItems.length} side and cache files (${formatBytes(
+                totalSelectedBytes
+              )})?`
+        }
+        confirmLabel={language === 'de' ? 'Unwiderruflich löschen' : 'Permanently Delete'}
+        confirmVariant="danger"
+        onConfirm={handleExecuteDelete}
+        onCancel={() => setShowDeleteConfirm(false)}
+      />
     </div>
   );
 };

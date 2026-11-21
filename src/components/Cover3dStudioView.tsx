@@ -27,8 +27,10 @@ import {
   Zap,
   FileCode,
   ExternalLink,
+  Globe,
 } from 'lucide-react';
 import JSZip from 'jszip';
+import { OnlineCoverSearchModal } from './OnlineCoverSearchModal';
 import {
   Cover3dStyle,
   Cover3dOptions,
@@ -121,6 +123,7 @@ export const Cover3dStudioView: React.FC<Cover3dStudioViewProps> = ({
 
   const [isProcessingBatch, setIsProcessingBatch] = useState(false);
   const [batchProgress, setBatchProgress] = useState<{ current: number; total: number } | null>(null);
+  const [isOnlineSearchOpen, setIsOnlineSearchOpen] = useState(false);
   const [isZipping, setIsZipping] = useState(false);
 
   // Direct Folder Save & 2D Clean State
@@ -969,7 +972,7 @@ export const Cover3dStudioView: React.FC<Cover3dStudioViewProps> = ({
   };
 
   return (
-    <div className="w-full max-w-7xl mx-auto px-3 sm:px-6 py-6 space-y-6">
+    <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
       {/* Top Workspace Bar */}
       <div className="frosted-glass rounded-2xl p-5 border border-fuchsia-500/30 shadow-xl space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1063,6 +1066,16 @@ export const Cover3dStudioView: React.FC<Cover3dStudioViewProps> = ({
           >
             <FolderOpen className="w-3.5 h-3.5 text-fuchsia-400" />
             <span>{t('cover3d.btnCoverFolder')}</span>
+          </button>
+
+          <button
+            id="btn-workspace-online-search"
+            onClick={() => setIsOnlineSearchOpen(true)}
+            className="px-3.5 py-2 rounded-xl text-xs font-bold bg-linear-to-r from-cyan-600 to-violet-600 hover:from-cyan-500 hover:to-violet-500 text-white shadow-md shadow-cyan-950/40 transition cursor-pointer flex items-center gap-1.5 shrink-0 border border-white/15"
+            title="Online nach Covern & Boxarts suchen (Libretro CDN, TheGamesDB)"
+          >
+            <Globe className="w-3.5 h-3.5 text-cyan-200" />
+            <span>{language === 'de' ? '🌐 Online Cover suchen (API / Web)' : '🌐 Search Covers Online'}</span>
           </button>
 
           <button
@@ -2520,6 +2533,31 @@ export const Cover3dStudioView: React.FC<Cover3dStudioViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Online Cover Search & Scraper Modal */}
+      <OnlineCoverSearchModal
+        isOpen={isOnlineSearchOpen}
+        onClose={() => setIsOnlineSearchOpen(false)}
+        initialQuery={activeItem ? cleanGameTitle(activeItem.filename) : ''}
+        onSelectFor3DStudio={(file) => {
+          loadDiscoveredFiles([{ file }]);
+        }}
+        onSaveCoverDirectly={async (file, filename) => {
+          if (sourceDirectoryHandle) {
+            try {
+              const fileHandle = await sourceDirectoryHandle.getFileHandle(filename, { create: true });
+              const writable = await fileHandle.createWritable();
+              await writable.write(file);
+              await writable.close();
+              loadDiscoveredFiles([{ file, fileHandle }]);
+              return true;
+            } catch (e) {
+              console.warn('Could not save cover directly to folder:', e);
+            }
+          }
+        }}
+        showToast={(msg, type) => showToast && showToast(msg, type)}
+      />
     </div>
   );
 };

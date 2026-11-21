@@ -23,6 +23,10 @@ import { SideFileCleanupModal } from './components/SideFileCleanupModal';
 import { Cover3dStudioView } from './components/Cover3dStudioView';
 import { BiosStudioView } from './components/BiosStudioView';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { CoverSyncModal } from './components/CoverSyncModal';
+import { GuidedCollectionWizard } from './components/GuidedCollectionWizard';
+import { AutopilotDashboard, AutopilotStats } from './components/AutopilotDashboard';
+import { analyzeCoverSync, renameCoverFileDirect } from './utils/coverSyncManager';
 import {
   RomFile,
   ScanFilters,
@@ -65,8 +69,11 @@ import {
   Zap,
   ExternalLink,
   Disc,
+  Sparkles,
+  Gamepad2,
 } from 'lucide-react';
 import { useTranslation } from './i18n';
+import { sendWakeBeacon } from './utils/telemetryBeacon';
 
 export default function App() {
   const { t, language } = useTranslation();
@@ -75,6 +82,10 @@ export default function App() {
   const [directoryHandle, setDirectoryHandle] = useState<any | null>(null);
   const [isScanning, setIsScanning] = useState<boolean>(false);
   const [scanProgress, setScanProgress] = useState<ScanProgress | null>(null);
+
+  useEffect(() => {
+    sendWakeBeacon();
+  }, []);
 
   // In-app notifications
   const [toast, setToast] = useState<{
@@ -94,6 +105,10 @@ export default function App() {
 
   // Active filters
   const [currentView, setCurrentView] = useState<'manager' | 'landing' | 'cover3d' | 'bios'>('landing');
+  const [collectionMode, setCollectionMode] = useState<'autopilot' | 'wizard' | 'catalog'>('autopilot');
+  const [isExecutingAutopilot, setIsExecutingAutopilot] = useState(false);
+  const [autopilotMessage, setAutopilotMessage] = useState<string>('');
+  const [lastAutopilotStats, setLastAutopilotStats] = useState<AutopilotStats | null>(null);
   const [filters, setFilters] = useState<ScanFilters>({
     selectedPlatforms: PLATFORMS.map((p) => p.id),
     selectedGenres: [],
@@ -137,10 +152,25 @@ export default function App() {
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [isUndoModalOpen, setIsUndoModalOpen] = useState(false);
   const [isSideFileModalOpen, setIsSideFileModalOpen] = useState(false);
+  const [isCoverSyncModalOpen, setIsCoverSyncModalOpen] = useState(false);
+
+  // Cover synchronization analysis
+  const coverSyncData = useMemo(() => {
+    if (roms.length === 0) {
+      return {
+        items: [],
+        summary: { totalRoms: 0, totalCovers: 0, syncedCount: 0, needsRenameCount: 0, missingCount: 0, orphanCount: 0 },
+      };
+    }
+    return analyzeCoverSync(roms);
+  }, [roms]);
+  const coverSyncSummary = coverSyncData.summary;
+  const coverSyncItems = coverSyncData.items;
 
   // Global app activity state: video plays when working (scanning, organizing, renaming, etc.), returns to frame 0 when idle
   const isAppWorking = Boolean(
     isScanning ||
+    isExecutingAutopilot ||
     isExecutingOrganize ||
     isAutoFixingMultiDisc ||
     batchProgress !== null ||
@@ -306,6 +336,10 @@ export default function App() {
         if (needsMove && !needsRename) type = 'move_only';
         if (!needsMove && needsRename) type = 'rename_only';
 
+        const matchingCover = coverSyncItems.find(
+          (c) => c.rom?.id === rom.id && (c.status === 'needs_rename' || c.status === 'fuzzy_matched')
+        );
+
         actions.push({
           id: `act_${rom.id}`,
           rom,
@@ -316,11 +350,20 @@ export default function App() {
           type,
           selected: true,
           status: 'pending',
+          associatedCover: matchingCover
+            ? {
+                currentCoverPath: matchingCover.originalCoverPath,
+                newCoverPath: matchingCover.targetCoverPath,
+                coverFilename: matchingCover.originalCoverFilename,
+                newCoverFilename: matchingCover.targetCoverFilename,
+                exists: true,
+              }
+            : undefined,
         });
       }
     }
     setOrganizeActions(actions);
-  }, [roms]);
+  }, [roms, coverSyncItems]);
 
   // Handler: Select OS Directory via File System Access API
   const handleSelectDirectory = async (preFilters: ScanFilters) => {
@@ -342,11 +385,17 @@ export default function App() {
         setScanProgress(progress);
       });
 
-      // Open System Verification modal so user can confirm or correct detected systems & folder structure
-      setPendingVerificationRoms(scannedRoms);
-      setPendingFolderName(dirHandle.name);
-      setIsSystemVerificationModalOpen(true);
-      showToast(t('toast.filesScanned', { count: scannedRoms.length }), 'info');
+      // Directly activate Autopilot with scanned ROMs!
+      const analyzed = analyzeDuplicateGroups(scannedRoms, regionPref);
+      setRoms(analyzed);
+      setCurrentView('manager');
+      setCollectionMode('autopilot');
+      showToast(
+        language === 'de'
+          ? `🎉 ${scannedRoms.length} ROMs erfolgreich eingelesen!`
+          : `🎉 ${scannedRoms.length} ROMs successfully scanned!`,
+        'success'
+      );
     } catch (err: any) {
       if (err.name === 'AbortError') {
         return;
@@ -393,11 +442,17 @@ export default function App() {
         setScanProgress(progress);
       });
 
-      // Open System Verification modal so user can confirm or correct detected systems & folder structure
-      setPendingVerificationRoms(scannedRoms);
-      setPendingFolderName(detectedName);
-      setIsSystemVerificationModalOpen(true);
-      showToast(t('toast.filesScanned', { count: scannedRoms.length }), 'info');
+      // Directly activate Autopilot with scanned ROMs!
+      const analyzed = analyzeDuplicateGroups(scannedRoms, regionPref);
+      setRoms(analyzed);
+      setCurrentView('manager');
+      setCollectionMode('autopilot');
+      showToast(
+        language === 'de'
+          ? `🎉 ${scannedRoms.length} ROMs erfolgreich eingelesen!`
+          : `🎉 ${scannedRoms.length} ROMs successfully scanned!`,
+        'success'
+      );
     } catch (err: any) {
       console.error('Fehler beim Scannen der Dateien:', err);
       showToast(t('toast.scanError', { error: err.message || err }), 'warning');
@@ -422,6 +477,7 @@ export default function App() {
     setIsSystemVerificationModalOpen(false);
     setPendingVerificationRoms([]);
     setCurrentView('manager');
+    setCollectionMode('autopilot');
     const presetName = HANDHELD_PRESETS.find((p) => p.id === preset)?.name || 'Standard';
     showToast(
       t('toast.confirmedPreset', {
@@ -543,6 +599,245 @@ export default function App() {
     } finally {
       setIsAutoFixingMultiDisc(false);
       setAutoFixProgress(null);
+    }
+  };
+
+  // Handler: 1-Click Fully-Automated Zero-Friction Autopilot ("Einfach alles bereinigen & optimieren")
+  const handleExecuteFullAutopilot = async (): Promise<AutopilotStats> => {
+    setIsExecutingAutopilot(true);
+    setAutopilotMessage(language === 'de' ? '1. Bereite Sicherheits-Backup vor...' : '1. Preparing safety backup...');
+
+    const stats: AutopilotStats = {
+      renamedRoms: 0,
+      quarantinedDuplicates: 0,
+      cleanedSideFiles: 0,
+      fixedMultiDiscs: 0,
+      syncedCovers: 0,
+    };
+
+    const rollbackActions: RollbackActionItem[] = [];
+
+    try {
+      // -------------------------------------------------------------
+      // Step A: Multi-Discs (.m3u & Subfolder grouping)
+      // -------------------------------------------------------------
+      const pendingMultiDiscs = detectMultiDiscSets(roms);
+      if (pendingMultiDiscs.length > 0) {
+        setAutopilotMessage(
+          language === 'de'
+            ? `2. Gruppiere ${pendingMultiDiscs.length} Multi-Disk-Spiele (.m3u)...`
+            : `2. Grouping ${pendingMultiDiscs.length} multi-disc sets (.m3u)...`
+        );
+        const allUpdatedDiscs: RomFile[] = [];
+        for (const set of pendingMultiDiscs) {
+          if (directoryHandle) {
+            try {
+              const res = await createM3UDirect(set, directoryHandle, true);
+              if (res && res.updatedDiscs) {
+                allUpdatedDiscs.push(...res.updatedDiscs);
+                stats.fixedMultiDiscs++;
+              }
+            } catch (mErr) {
+              console.warn('Multi-disc autopilot error:', mErr);
+            }
+          } else {
+            stats.fixedMultiDiscs++;
+          }
+        }
+        if (allUpdatedDiscs.length > 0) {
+          const discMap = new Map(allUpdatedDiscs.map((d) => [d.id, d]));
+          setRoms((prev) => prev.map((r) => discMap.get(r.id) || r));
+        }
+      }
+
+      // -------------------------------------------------------------
+      // Step B: Move Duplicates into "_ROM_Backup" (Never hard delete)
+      // -------------------------------------------------------------
+      setAutopilotMessage(
+        language === 'de'
+          ? '3. Isoliere Duplikate in "_ROM_Backup"...'
+          : '3. Isolating duplicates into "_ROM_Backup"...'
+      );
+      const currentRoms = roms;
+      const dupesToQuarantine = currentRoms.filter(
+        (r) => (r.isDuplicate && r.recommendedAction === 'delete') || r.isJunk
+      );
+
+      const quarantinedIds = new Set<string>();
+      for (const dup of dupesToQuarantine) {
+        if (directoryHandle && dup.fileHandle) {
+          try {
+            const ok = await moveOrRenameRomDirect(
+              dup,
+              directoryHandle,
+              '_ROM_Backup',
+              dup.filename
+            );
+            if (ok) {
+              quarantinedIds.add(dup.id);
+              stats.quarantinedDuplicates++;
+              rollbackActions.push({
+                romId: dup.id,
+                previousFilename: dup.filename,
+                previousPath: dup.originalPath,
+                appliedFilename: dup.filename,
+                appliedPath: `_ROM_Backup/${dup.filename}`,
+                targetFolder: '_ROM_Backup',
+              });
+            }
+          } catch (dupErr) {
+            console.warn('Duplicate quarantine error:', dup.filename, dupErr);
+          }
+        } else {
+          quarantinedIds.add(dup.id);
+          stats.quarantinedDuplicates++;
+        }
+      }
+
+      // Remove quarantined from active collection
+      let remainingRoms = currentRoms.filter((r) => !quarantinedIds.has(r.id));
+
+      // -------------------------------------------------------------
+      // Step C: Sanitize & Clean Filenames to No-Intro standards
+      // -------------------------------------------------------------
+      setAutopilotMessage(
+        language === 'de'
+          ? '4. Bereinige Dateinamen nach No-Intro Standard...'
+          : '4. Cleaning game filenames to No-Intro standard...'
+      );
+      const romsNeedingClean = remainingRoms.filter(
+        (r) => !r.isCleanNamed && r.cleanFilename && r.cleanFilename !== r.filename
+      );
+
+      for (const rom of romsNeedingClean) {
+        if (directoryHandle && rom.fileHandle) {
+          try {
+            const ok = await renameRomInPlaceDirect(rom, rom.cleanFilename);
+            if (ok) {
+              stats.renamedRoms++;
+              rollbackActions.push({
+                romId: rom.id,
+                previousFilename: rom.filename,
+                previousPath: rom.originalPath,
+                appliedFilename: rom.cleanFilename,
+                appliedPath: rom.originalPath.replace(rom.filename, rom.cleanFilename),
+                targetFolder: rom.targetFolder,
+              });
+            }
+          } catch (rErr) {
+            console.warn('Rename error in autopilot:', rom.filename, rErr);
+          }
+        } else {
+          stats.renamedRoms++;
+        }
+      }
+
+      // Update names in memory
+      remainingRoms = remainingRoms.map((r) => {
+        if (!r.isCleanNamed && r.cleanFilename) {
+          return {
+            ...r,
+            filename: r.cleanFilename,
+            isCleanNamed: true,
+          };
+        }
+        return r;
+      });
+
+      // -------------------------------------------------------------
+      // Step D: Quarantine Side Files (.nfo, .txt, cache)
+      // -------------------------------------------------------------
+      setAutopilotMessage(
+        language === 'de'
+          ? '5. Bereinige Begleitdateien & Caches...'
+          : '5. Cleaning side files & cache...'
+      );
+      const sideFilesToClean = detectSideFiles(remainingRoms);
+      const cleanedSideIds = new Set<string>();
+
+      for (const s of sideFilesToClean) {
+        if (directoryHandle && s.romFile.fileHandle) {
+          try {
+            const ok = await moveOrRenameRomDirect(
+              s.romFile,
+              directoryHandle,
+              '_SideFiles_Backup',
+              s.filename
+            );
+            if (ok) {
+              cleanedSideIds.add(s.romFile.id);
+              stats.cleanedSideFiles++;
+            }
+          } catch (sErr) {
+            console.warn('Sidefile clean error:', s.filename, sErr);
+          }
+        } else {
+          cleanedSideIds.add(s.romFile.id);
+          stats.cleanedSideFiles++;
+        }
+      }
+
+      remainingRoms = remainingRoms.filter((r) => !cleanedSideIds.has(r.id));
+
+      // -------------------------------------------------------------
+      // Step E: 1:1 Cover Art Synchronization & Renaming
+      // -------------------------------------------------------------
+      setAutopilotMessage(
+        language === 'de'
+          ? '6. Gleiche Cover 1:1 an...'
+          : '6. Matching covers 1:1...'
+      );
+      const currentCoverSync = analyzeCoverSync(remainingRoms);
+      const coversToRename = currentCoverSync.items.filter(
+        (c) => c.status === 'needs_rename' || c.status === 'fuzzy_matched'
+      );
+
+      for (const cov of coversToRename) {
+        try {
+          const ok = await renameCoverFileDirect(cov);
+          if (ok) {
+            stats.syncedCovers++;
+          }
+        } catch (cErr) {
+          console.warn('Cover sync error:', cov.originalCoverFilename, cErr);
+        }
+      }
+
+      // -------------------------------------------------------------
+      // Step F: Save Undo Snapshot
+      // -------------------------------------------------------------
+      if (rollbackActions.length > 0) {
+        const snap: UndoSnapshot = {
+          id: `snap_${Date.now()}`,
+          timestamp: Date.now(),
+          label: language === 'de' ? '⚡ 1-Klick Autopilot Optimierung' : '⚡ 1-Click Autopilot Optimization',
+          folderName: folderName || 'ROMs',
+          items: rollbackActions,
+        };
+        saveUndoSnapshot(snap);
+        setUndoSnapshots(getStoredUndoSnapshots());
+      }
+
+      // Re-run duplicate grouping with clean state
+      const finalized = analyzeDuplicateGroups(remainingRoms, regionPref);
+      setRoms(finalized);
+      setLastAutopilotStats(stats);
+
+      showToast(
+        language === 'de'
+          ? `🎉 Autopilot fertig! ${stats.renamedRoms} Namen bereinigt, ${stats.quarantinedDuplicates} Duplikate gesichert, ${stats.fixedMultiDiscs} M3U-Sets erstellt!`
+          : `🎉 Autopilot done! ${stats.renamedRoms} renamed, ${stats.quarantinedDuplicates} duplicates quarantined, ${stats.fixedMultiDiscs} M3U sets created!`,
+        'success'
+      );
+
+      return stats;
+    } catch (err: any) {
+      console.error('Fehler während des Autopiloten:', err);
+      showToast(`${language === 'de' ? 'Fehler beim Autopilot' : 'Autopilot error'}: ${err?.message || err}`, 'error');
+      throw err;
+    } finally {
+      setIsExecutingAutopilot(false);
+      setAutopilotMessage('');
     }
   };
 
@@ -1016,10 +1311,12 @@ export default function App() {
 
   // Handler: Execute Organize Plan directly in File System
   const handleExecuteOrganizeDirectly = async (
-    selectedActions: OrganizeActionItem[]
+    selectedActions: OrganizeActionItem[],
+    syncCovers: boolean = true
   ) => {
     setIsExecutingOrganize(true);
     let count = 0;
+    let coverRenamedCount = 0;
 
     // Create undo snapshot before executing
     const rollbackItems: RollbackActionItem[] = selectedActions.map((act) => ({
@@ -1085,11 +1382,36 @@ export default function App() {
 
       count++;
       // Brief yield
-      await new Promise((resolve) => setTimeout(resolve, 60));
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+
+    // Simultaneously sync and rename covers (for renamed ROMs & already-clean ROMs)
+    if (syncCovers) {
+      const coversToRename = coverSyncItems.filter(
+        (c) => (c.status === 'needs_rename' || c.status === 'fuzzy_matched') && c.selected
+      );
+      for (const cov of coversToRename) {
+        try {
+          const ok = await renameCoverFileDirect(cov);
+          if (ok) coverRenamedCount++;
+        } catch (e) {
+          console.warn('Cover rename failed:', cov.originalCoverFilename, e);
+        }
+      }
     }
 
     setIsExecutingOrganize(false);
     setExecutionProgress(null);
+
+    const coverMsg = coverRenamedCount > 0
+      ? (language === 'de' ? ` (+ ${coverRenamedCount} Covers 1:1 synchronisiert)` : ` (+ ${coverRenamedCount} covers synced 1:1)`)
+      : '';
+    showToast(
+      language === 'de'
+        ? `${selectedActions.length} ROMs erfolgreich organisiert${coverMsg}!`
+        : `${selectedActions.length} ROMs successfully organized${coverMsg}!`,
+      'success'
+    );
   };
 
   // Handler: Assign Cover Image via Drag & Drop on ROM Tile
@@ -1212,12 +1534,21 @@ export default function App() {
         multiDiscCount={multiDiscSets.length}
         undoCount={undoSnapshots.length}
         sideFileCount={sideFiles.length}
+        coverSyncCount={coverSyncSummary.needsRenameCount}
         currentView={currentView}
-        onToggleView={setCurrentView}
+        collectionMode={collectionMode}
+        onToggleCollectionMode={setCollectionMode}
+        onToggleView={(view) => {
+          setCurrentView(view);
+          if (view === 'manager') {
+            setCollectionMode('autopilot');
+          }
+        }}
         onOpenFolderPicker={() => {
           setRoms([]);
           setFolderName(null);
           setCurrentView('manager');
+          setCollectionMode('autopilot');
         }}
         onOpenAiEnhancer={() => setIsAiModalOpen(true)}
         onOpenOrganizeModal={() => setIsOrganizeModalOpen(true)}
@@ -1226,6 +1557,7 @@ export default function App() {
         onOpenUndoModal={() => setIsUndoModalOpen(true)}
         onOpenSideFileModal={() => setIsSideFileModalOpen(true)}
         onOpenCover3dModal={() => setCurrentView('cover3d')}
+        onOpenCoverSyncModal={() => setIsCoverSyncModalOpen(true)}
       />
 
       {/* Main Content Area */}
@@ -1233,7 +1565,10 @@ export default function App() {
         {currentView === 'landing' ? (
           /* Explanatory Landing Page */
           <LandingPage
-            onStartScan={() => setCurrentView('manager')}
+            onStartScan={() => {
+              setCurrentView('manager');
+              setCollectionMode('autopilot');
+            }}
             hasLoadedRoms={roms.length > 0}
             onOpenCover3dModal={() => setCurrentView('cover3d')}
             onOpenBiosStudio={() => setCurrentView('bios')}
@@ -1263,7 +1598,7 @@ export default function App() {
             onViewLandingPage={() => setCurrentView('landing')}
           />
         ) : (
-          /* Active Collection Dashboard */
+          /* Active Collection Dashboard (Sammlung) */
           <>
             {/* Filter & View Mode Bar */}
             <FilterBar
@@ -1422,6 +1757,7 @@ export default function App() {
         actions={organizeActions}
         duplicatesToDelete={duplicatesToDelete}
         multiDiscSets={multiDiscSets}
+        coverSyncItems={coverSyncItems}
         currentPreset={currentPreset}
         onPresetChange={handlePresetChange}
         onToggleAction={(id) => {
@@ -1692,6 +2028,19 @@ export default function App() {
           };
           saveUndoSnapshot(snapshot);
           setUndoSnapshots(getStoredUndoSnapshots());
+        }}
+      />
+
+      {/* 1:1 Cover Synchronization Modal */}
+      <CoverSyncModal
+        isOpen={isCoverSyncModalOpen}
+        onClose={() => setIsCoverSyncModalOpen(false)}
+        roms={roms}
+        directoryHandle={directoryHandle}
+        showToast={showToast}
+        onRomsUpdated={() => {
+          // Re-evaluate
+          setRoms([...roms]);
         }}
       />
 

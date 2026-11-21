@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { RomFile, PlatformCode } from '../types';
-import { getPlatformMetadata, PLATFORMS } from '../data/platformsData';
+import { getPlatformMetadata, PLATFORMS, getGroupedPlatforms } from '../data/platformsData';
 import { useTranslation } from '../i18n';
 
 interface RomCatalogProps {
@@ -227,10 +227,14 @@ export const RomCatalog: React.FC<RomCatalogProps> = ({
                 <option value="" disabled>
                   {language === 'de' ? 'System zuweisen...' : 'Assign platform...'}
                 </option>
-                {PLATFORMS.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
+                {getGroupedPlatforms().map((grp) => (
+                  <optgroup key={grp.label} label={grp.label} className="bg-slate-950 font-bold text-violet-300">
+                    {grp.platforms.map((p) => (
+                      <option key={p.id} value={p.id} className="bg-slate-900 text-white font-normal">
+                        {p.name} ({p.batoceraFolder || p.shortCode})
+                      </option>
+                    ))}
+                  </optgroup>
                 ))}
               </select>
             </div>
@@ -361,14 +365,19 @@ export const RomCatalog: React.FC<RomCatalogProps> = ({
                 <select
                   value={rom.platform}
                   onChange={(e) => onChangePlatform?.(rom.id, e.target.value as PlatformCode)}
-                  className="shrink-0 px-2 py-1 rounded-lg border border-white/15 bg-slate-900/50 backdrop-blur-xs text-xs font-bold text-slate-200 cursor-pointer"
+                  className="shrink-0 px-2 py-1 rounded-lg border border-white/15 bg-slate-900/50 backdrop-blur-xs text-xs font-bold text-slate-200 cursor-pointer max-w-[140px] truncate"
+                  title="System zuweisen / Plattform ändern"
                 >
-                  {PLATFORMS.map((p) => (
-                    <option key={p.id} value={p.id} className="bg-slate-900 text-white">
-                      {p.shortCode}
-                    </option>
+                  {getGroupedPlatforms().map((grp) => (
+                    <optgroup key={grp.label} label={grp.label} className="bg-slate-950 font-bold text-violet-300">
+                      {grp.platforms.map((p) => (
+                        <option key={p.id} value={p.id} className="bg-slate-900 text-white font-normal">
+                          {p.shortCode} - {p.name}
+                        </option>
+                      ))}
+                    </optgroup>
                   ))}
-                  <option value="OTHER" className="bg-slate-900 text-white">OTHER</option>
+                  <option value="OTHER" className="bg-slate-900 text-white font-bold">OTHER - Nicht zugeordnet</option>
                 </select>
 
                 {/* Title & Path */}

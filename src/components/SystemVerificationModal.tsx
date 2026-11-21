@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { CheckCircle2, AlertTriangle, Folder, HelpCircle, ArrowRight, ShieldCheck, RefreshCw, X, Gamepad2, Globe } from 'lucide-react';
 import { PlatformCode, RomFile, HandheldPresetId, RegionPreference } from '../types';
-import { PLATFORMS, getPlatformMetadata } from '../data/platformsData';
+import { PLATFORMS, getPlatformMetadata, getGroupedPlatforms } from '../data/platformsData';
 import { HANDHELD_PRESETS, getTargetFolderForPlatform } from '../utils/handheldPresets';
 import { useTranslation } from '../i18n';
 
@@ -309,10 +309,14 @@ export const SystemVerificationModal: React.FC<SystemVerificationModalProps> = (
                 <option value="">
                   {t('systemVerification.globalOverrideSelect')}
                 </option>
-                {PLATFORMS.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} ({p.shortCode})
-                  </option>
+                {getGroupedPlatforms().map((grp) => (
+                  <optgroup key={grp.label} label={grp.label} className="bg-slate-950 font-bold text-violet-300">
+                    {grp.platforms.map((p) => (
+                      <option key={p.id} value={p.id} className="bg-slate-900 text-white font-normal">
+                        {p.name} ({p.batoceraFolder || p.shortCode})
+                      </option>
+                    ))}
+                  </optgroup>
                 ))}
               </select>
             </div>
@@ -385,10 +389,14 @@ export const SystemVerificationModal: React.FC<SystemVerificationModalProps> = (
                             : 'bg-slate-800 border-white/20 text-slate-200 hover:border-white/30'
                         }`}
                       >
-                        {PLATFORMS.map((plat) => (
-                          <option key={plat.id} value={plat.id}>
-                            {plat.name} ({plat.shortCode})
-                          </option>
+                        {getGroupedPlatforms().map((grp) => (
+                          <optgroup key={grp.label} label={grp.label} className="bg-slate-950 font-bold text-violet-300">
+                            {grp.platforms.map((plat) => (
+                              <option key={plat.id} value={plat.id} className="bg-slate-900 text-white font-normal">
+                                {plat.name} ({plat.batoceraFolder || plat.shortCode})
+                              </option>
+                            ))}
+                          </optgroup>
                         ))}
                         <option value="OTHER">
                           {t('systemVerification.otherOption')}

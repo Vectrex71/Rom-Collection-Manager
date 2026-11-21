@@ -1,6 +1,36 @@
 import { RomFile, MultiDiscSet, PlatformCode } from '../types';
 
 /**
+ * Whitelist of platforms that actually use multi-disc / multi-floppy / multi-CD media.
+ * Cartridge systems (Atari 2600, NES, SNES, N64, Game Boy, Genesis, etc.) NEVER use M3U playlists!
+ */
+export const MULTI_DISC_SUPPORTED_PLATFORMS: ReadonlySet<PlatformCode> = new Set<PlatformCode>([
+  'PS1',
+  'PS2',
+  'PS3',
+  'SATURN',
+  'DREAMCAST',
+  'SEGA_CD',
+  'SEGA_MEGACD',
+  'PCE_CD',
+  'NEOGEO_CD',
+  'PANASONIC_3DO',
+  'AMIGA',
+  'AMIGA_CD32',
+  'COMMODORE_CDTV',
+  'ATARI_ST',
+  'C64',
+  'MS_DOS',
+  'SCUMMVM',
+  'GAMECUBE',
+  'AMSTRAD_CPC',
+  'ZX_SPECTRUM',
+  'SHARP_X68000',
+  'ATARI_800',
+  'ARCHIMEDES',
+]);
+
+/**
  * Detects all multi-disc / multi-disk games in a ROM collection.
  * Sorts discs by their disc number (Disk 1, Disk 2, Side A, etc.) and prepares
  * RetroArch/Batocera-compatible .m3u playlist files.
@@ -9,6 +39,11 @@ export function detectMultiDiscSets(romFiles: RomFile[]): MultiDiscSet[] {
   const groups = new Map<string, RomFile[]>();
 
   for (const rom of romFiles) {
+    // Only consider platforms that physically support multi-disc/disk media!
+    if (!MULTI_DISC_SUPPORTED_PLATFORMS.has(rom.platform)) {
+      continue;
+    }
+
     // Only consider the recommended/active version of each disc (filter out bad dump duplicates of the same disc)
     if (rom.isDuplicate && rom.recommendedAction === 'delete') {
       continue;
@@ -23,22 +58,30 @@ export function detectMultiDiscSets(romFiles: RomFile[]): MultiDiscSet[] {
   const multiSets: MultiDiscSet[] = [];
 
   for (const [, files] of groups.entries()) {
-    // Multi-disc condition:
-    // Either multiple files for this canonical title with disc indicators,
-    // or at least one file explicitly tagged as part of a multi-disc set
-    const hasDiscTag = files.some((f) => f.discInfo || f.isMultiDisc);
-    if (!hasDiscTag && files.length < 2) {
+    // Must have at least 2 distinct files
+    if (files.length < 2) {
       continue;
     }
 
-    // If multiple files without disc tags, only treat as multi-disc if filenames differentiate media (e.g. CD1/CD2)
-    if (!hasDiscTag && files.length >= 2) {
-      const distinctNames = new Set(files.map((f) => f.filename));
-      if (distinctNames.size < 2) continue;
+    const sampleRom = files[0];
+    if (!MULTI_DISC_SUPPORTED_PLATFORMS.has(sampleRom.platform)) {
+      continue;
+    }
+
+    // Require distinct disc numbers or explicit disc markers across files.
+    // Clones, region variants, or multiple revisions of the same game are NOT multi-disc!
+    const filesWithDisc = files.filter((f) => f.discInfo);
+    if (filesWithDisc.length < 2) {
+      continue;
+    }
+
+    const distinctDiscNumbers = new Set(filesWithDisc.map((f) => f.discInfo?.discNumber).filter((n): n is number => typeof n === 'number'));
+    if (distinctDiscNumbers.size < 2) {
+      continue;
     }
 
     // Sort discs sequentially by discNumber (1, 2, 3...) or filename
-    const sortedDiscs = [...files].sort((a, b) => {
+    const sortedDiscs = [...filesWithDisc].sort((a, b) => {
       const numA = a.discInfo?.discNumber ?? 999;
       const numB = b.discInfo?.discNumber ?? 999;
       if (numA !== numB) return numA - numB;

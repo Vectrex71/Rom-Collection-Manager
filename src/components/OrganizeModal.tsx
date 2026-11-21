@@ -1,8 +1,9 @@
 import React, { useState, useMemo } from 'react';
-import { X, ArrowRight, Search, ShieldCheck, Gamepad2, FileCheck, Check, Sparkles, Filter } from 'lucide-react';
+import { X, ArrowRight, Search, ShieldCheck, Gamepad2, FileCheck, Check, Sparkles, Filter, Image as ImageIcon } from 'lucide-react';
 import { OrganizeActionItem, RomFile, MultiDiscSet, HandheldPresetId } from '../types';
 import { generatePowerShellScript, generateBashScript, generateBatchScript } from '../utils/scriptGenerator';
 import { HANDHELD_PRESETS } from '../utils/handheldPresets';
+import { CoverSyncItem } from '../utils/coverSyncManager';
 import { useTranslation } from '../i18n';
 
 interface OrganizeModalProps {
@@ -11,11 +12,12 @@ interface OrganizeModalProps {
   actions: OrganizeActionItem[];
   duplicatesToDelete: RomFile[];
   multiDiscSets?: MultiDiscSet[];
+  coverSyncItems?: CoverSyncItem[];
   currentPreset?: HandheldPresetId;
   onPresetChange?: (preset: HandheldPresetId) => void;
   onToggleAction: (id: string) => void;
   onToggleAllActions: (selected: boolean) => void;
-  onExecuteDirectly: (selectedActions: OrganizeActionItem[]) => Promise<void>;
+  onExecuteDirectly: (selectedActions: OrganizeActionItem[], syncCovers?: boolean) => Promise<void>;
   hasDirectHandle: boolean;
   isExecuting: boolean;
   executionProgress: { current: number; total: number; filename: string } | null;
@@ -27,6 +29,7 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
   actions,
   duplicatesToDelete,
   multiDiscSets = [],
+  coverSyncItems = [],
   currentPreset = 'standard',
   onPresetChange,
   onToggleAction,
@@ -40,7 +43,15 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [filterType, setFilterType] = useState<'all' | 'rename_only' | 'move_only' | 'rename_and_move'>('all');
   const [currentPage, setCurrentPage] = useState(1);
+  const [syncCovers, setSyncCovers] = useState(true);
+  const [showCoverDetails, setShowCoverDetails] = useState(false);
   const PAGE_SIZE = 50;
+
+  const coversToRename = useMemo(() => {
+    return coverSyncItems.filter(
+      (c) => (c.status === 'needs_rename' || c.status === 'fuzzy_matched') && c.selected && c.originalCoverFilename !== c.targetCoverFilename
+    );
+  }, [coverSyncItems]);
 
   if (!isOpen) return null;
 
@@ -87,7 +98,7 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
   }, [actions]);
 
   const handleDownloadBatch = () => {
-    const script = generateBatchScript(actions, duplicatesToDelete, multiDiscSets, true);
+    const script = generateBatchScript(actions, duplicatesToDelete, multiDiscSets, true, syncCovers ? coverSyncItems : []);
     const blob = new Blob([script], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -98,7 +109,7 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
   };
 
   const handleDownloadPowerShell = () => {
-    const script = generatePowerShellScript(actions, duplicatesToDelete, multiDiscSets, true);
+    const script = generatePowerShellScript(actions, duplicatesToDelete, multiDiscSets, true, syncCovers ? coverSyncItems : []);
     const blob = new Blob([script], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -109,7 +120,7 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
   };
 
   const handleDownloadBash = () => {
-    const script = generateBashScript(actions, duplicatesToDelete, multiDiscSets, true);
+    const script = generateBashScript(actions, duplicatesToDelete, multiDiscSets, true, syncCovers ? coverSyncItems : []);
     const blob = new Blob([script], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -194,6 +205,76 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
             {language === 'de' ? `${selectedCount} von ${actions.length} Aktionen ausgewählt` : `${selectedCount} of ${actions.length} actions selected`}
           </span>
         </div>
+
+        {/* Cover Art Synchronization Banner */}
+        <div className="px-5 py-2.5 bg-cyan-950/40 border-b border-cyan-500/20 flex flex-wrap items-center justify-between gap-3 text-xs text-cyan-200">
+          <label className="flex items-center gap-2.5 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              id="checkbox-sync-covers"
+              checked={syncCovers}
+              onChange={(e) => setSyncCovers(e.target.checked)}
+              className="rounded border-cyan-500/40 bg-slate-900 text-cyan-500 focus:ring-cyan-400 w-4 h-4 cursor-pointer"
+            />
+            <div className="flex items-center gap-1.5 font-bold">
+              <ImageIcon className="w-4 h-4 text-cyan-300 shrink-0" />
+              <span>
+                {language === 'de'
+                  ? 'Covers & Artwork 1:1 synchronisieren'
+                  : 'Synchronize Covers & Boxart 1:1 with ROMs'}
+              </span>
+            </div>
+          </label>
+
+          <div className="flex items-center gap-2 text-[11px]">
+            {coversToRename.length > 0 ? (
+              <span className="px-2 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-400/30 text-cyan-200 font-semibold">
+                {language === 'de'
+                  ? `${coversToRename.length} Covers werden passend umbenannt`
+                  : `${coversToRename.length} covers will be renamed to match`}
+              </span>
+            ) : coverSyncItems.length > 0 ? (
+              <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 font-semibold">
+                {language === 'de'
+                  ? `Alle ${coverSyncItems.length} Covers bereits 1:1 synchron`
+                  : `All ${coverSyncItems.length} covers already 1:1 synced`}
+              </span>
+            ) : (
+              <span className="text-slate-400">
+                {language === 'de' ? 'Keine lokalen Cover-Dateien gefunden' : 'No local cover images detected'}
+              </span>
+            )}
+
+            {coversToRename.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowCoverDetails(!showCoverDetails)}
+                className="text-cyan-400 hover:text-cyan-200 underline font-medium cursor-pointer ml-1"
+              >
+                {showCoverDetails
+                  ? (language === 'de' ? 'Details verbergen' : 'Hide details')
+                  : (language === 'de' ? 'Details anzeigen' : 'Show details')}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Optional Expandable Cover Details List */}
+        {showCoverDetails && syncCovers && coversToRename.length > 0 && (
+          <div className="px-5 py-3 bg-slate-950/70 border-b border-cyan-500/20 max-h-48 overflow-y-auto space-y-1.5 text-xs font-mono">
+            <div className="text-[11px] font-sans font-bold text-slate-300 pb-1">
+              {language === 'de' ? 'Geplante Cover-Umbenennungen (1:1 mit ROMs):' : 'Scheduled cover renames (1:1 with ROMs):'}
+            </div>
+            {coversToRename.map((cov) => (
+              <div key={cov.id} className="flex items-center gap-2 text-[11px] text-slate-300 py-0.5 border-b border-white/5">
+                <span className="text-rose-400 truncate max-w-xs">{cov.originalCoverFilename}</span>
+                <span className="text-slate-500">→</span>
+                <span className="text-emerald-400 font-bold truncate max-w-xs">{cov.targetCoverFilename}</span>
+                <span className="text-slate-500 text-[10px] ml-auto">({cov.folderPath || 'root'})</span>
+              </div>
+            ))}
+          </div>
+        )}
 
         {/* Filter and Search Bar */}
         <div className="px-5 py-2.5 bg-slate-950/30 border-b border-white/10 flex flex-wrap items-center justify-between gap-3 text-xs">
@@ -371,6 +452,11 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
                         {language === 'de' ? 'Nur Verschieben' : 'Move Only'}
                       </span>
                     )}
+                    {act.associatedCover && (
+                      <span className="text-[9px] bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 px-1.5 py-0.2 rounded font-mono truncate max-w-xs" title={`${act.associatedCover.coverFilename} -> ${act.associatedCover.newCoverFilename}`}>
+                        🖼️ {act.associatedCover.newCoverFilename}
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
@@ -444,7 +530,7 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
             <button
               id="btn-execute-organize-direct"
               disabled={isExecuting || selectedCount === 0}
-              onClick={() => onExecuteDirectly(actions.filter((a) => a.selected))}
+              onClick={() => onExecuteDirectly(actions.filter((a) => a.selected), syncCovers)}
               className="px-4 py-1.5 rounded-lg text-xs font-bold bg-linear-to-r from-violet-600 to-fuchsia-600 hover:from-violet-500 hover:to-fuchsia-500 disabled:opacity-50 text-white shadow-md shadow-violet-900/30 transition cursor-pointer flex items-center gap-1.5"
             >
               <Sparkles className="w-3.5 h-3.5" />
