@@ -1,5 +1,5 @@
 import React from 'react';
-import { Gamepad2, Sparkles, RotateCcw, Download, FolderOpen, Box, Disc, Cpu, Image as ImageIcon, BookOpen } from 'lucide-react';
+import { Gamepad2, Sparkles, RotateCcw, Download, FolderOpen, Box, Disc, Cpu, Image as ImageIcon, BookOpen, Heart } from 'lucide-react';
 import { RomFile } from '../types';
 import { useTranslation } from '../i18n';
 
@@ -23,6 +23,7 @@ interface HeaderProps {
   onOpenSideFileModal?: () => void;
   onOpenCover3dModal?: () => void;
   onOpenCoverSyncModal?: () => void;
+  onOpenDonateModal?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -45,6 +46,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenSideFileModal,
   onOpenCover3dModal,
   onOpenCoverSyncModal,
+  onOpenDonateModal,
 }) => {
   const { language, setLanguage, t } = useTranslation();
   const duplicateCount = roms.filter((r) => r.isDuplicate && r.recommendedAction === 'delete').length;
@@ -252,6 +254,39 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           )}
 
+          {/* Heart Donate Button */}
+          {onOpenDonateModal && (
+            <button
+              id="btn-open-donate-modal"
+              type="button"
+              onClick={onOpenDonateModal}
+              className="p-2 rounded-lg bg-slate-900/60 hover:bg-rose-500/15 text-rose-400 hover:text-rose-300 border border-white/10 hover:border-rose-500/40 transition-all cursor-pointer flex items-center justify-center shrink-0"
+              title={t('header.donateTitle')}
+              aria-label={t('header.donateTitle')}
+            >
+              <Heart className="w-4 h-4" />
+            </button>
+          )}
+
+          {/* GitHub Repository Link */}
+          <a
+            id="header-github-link"
+            href="https://github.com/Vectrex71/Rom-Collection-Manager"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="p-2 rounded-lg bg-slate-900/60 hover:bg-slate-800/90 text-slate-300 hover:text-white border border-white/10 hover:border-white/25 transition-all cursor-pointer flex items-center justify-center shrink-0"
+            title={t('header.githubTitle')}
+            aria-label={t('header.githubTitle')}
+          >
+            <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                fillRule="evenodd"
+                clipRule="evenodd"
+                d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"
+              />
+            </svg>
+          </a>
+
           {/* Language Flag Switcher (D / E) */}
           <div
             id="lang-switcher-container"
@@ -289,20 +324,20 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           </div>
 
-          {/* Synthek Branding Badge with link */}
+          {/* SynLabs Branding Badge with link */}
           <a
-            id="header-synthek-logo-link"
+            id="header-synlabs-logo-link"
             href="https://hj-wuethrich.cv"
             target="_blank"
             rel="noopener noreferrer"
-            className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-900/50 hover:bg-slate-800/80 border border-white/10 hover:border-violet-500/40 transition-all group cursor-pointer shadow-xs ml-0.5"
-            title="Developed by Synthek (hj-wuethrich.cv)"
+            className="flex items-center gap-1.5 h-[34px] px-2 rounded-lg bg-slate-900/50 hover:bg-slate-800/80 border border-white/10 hover:border-violet-500/40 transition-all group cursor-pointer shadow-xs ml-0.5 shrink-0"
+            title="Developed by SynLabs (hj-wuethrich.cv)"
           >
             <span className="text-[10px] uppercase font-semibold text-slate-400 group-hover:text-slate-300 tracking-wider hidden sm:inline">{t('header.byAuthor')}</span>
             <img
-              src="/Synthek-Logo.png"
-              alt="Synthek Logo"
-              className="h-4 sm:h-4.5 w-auto object-contain opacity-90 group-hover:opacity-100 group-hover:scale-105 transition-all drop-shadow-sm"
+              src="/SynLabs-Logo.png"
+              alt="SynLabs Logo"
+              className="h-2.5 sm:h-3 w-auto object-contain rounded-[1px] opacity-95 group-hover:opacity-100 transition-opacity"
             />
           </a>
         </div>

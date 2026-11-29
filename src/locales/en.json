@@ -25,6 +25,8 @@
     "scanFolder": "Scan Folder",
     "rescan": "Rescan",
     "byAuthor": "by",
+    "donateTitle": "Support this project",
+    "githubTitle": "Open GitHub Repository",
     "installPwa": "Install App",
     "installPwaTitle": "Install ROM Collection Manager as desktop or mobile app",
     "installIos": "Install on iOS"
@@ -761,5 +763,14 @@
     "noSelection": "No covers selected",
     "btnDirectRename": "Rename Selected Covers Now ({{count}})",
     "renaming": "Renaming covers..."
+  },
+  "donate": {
+    "headerTitle": "Support ROM Collection Manager",
+    "headline": "100% Free, Local-First & Open-Hearted",
+    "body1": "ROM Collection Manager has no paywalls, no subscriptions, no accounts, and no ads. Every feature — from 1G1R deduplication and No-Intro renaming to automatic M3U playlists, 3D Cover Studio, and BIOS checks — runs 100% locally in your browser for free.",
+    "body2": "If ROM Collection Manager saves you time or sparks joy in your retro library, a completely voluntary coffee or tip helps fuel ongoing development and future updates.",
+    "ctaTitle": "Buy Me a Coffee",
+    "footerNote": "Thank you for curating your retro library with ROM Collection Manager.",
+    "closeBtn": "Back to Manager"
   }
 }

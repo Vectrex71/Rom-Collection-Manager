@@ -24,6 +24,7 @@ import { Cover3dStudioView } from './components/Cover3dStudioView';
 import { BiosStudioView } from './components/BiosStudioView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { CoverSyncModal } from './components/CoverSyncModal';
+import { DonateModal } from './components/DonateModal';
 import { GuidedCollectionWizard } from './components/GuidedCollectionWizard';
 import { AutopilotDashboard, AutopilotStats } from './components/AutopilotDashboard';
 import { analyzeCoverSync, renameCoverFileDirect } from './utils/coverSyncManager';
@@ -153,6 +154,7 @@ export default function App() {
   const [isUndoModalOpen, setIsUndoModalOpen] = useState(false);
   const [isSideFileModalOpen, setIsSideFileModalOpen] = useState(false);
   const [isCoverSyncModalOpen, setIsCoverSyncModalOpen] = useState(false);
+  const [isDonateModalOpen, setIsDonateModalOpen] = useState(false);
 
   // Cover synchronization analysis
   const coverSyncData = useMemo(() => {
@@ -1558,6 +1560,7 @@ export default function App() {
         onOpenSideFileModal={() => setIsSideFileModalOpen(true)}
         onOpenCover3dModal={() => setCurrentView('cover3d')}
         onOpenCoverSyncModal={() => setIsCoverSyncModalOpen(true)}
+        onOpenDonateModal={() => setIsDonateModalOpen(true)}
       />
 
       {/* Main Content Area */}
@@ -2042,6 +2045,12 @@ export default function App() {
           // Re-evaluate
           setRoms([...roms]);
         }}
+      />
+
+      {/* Support / Donate Modal */}
+      <DonateModal
+        isOpen={isDonateModalOpen}
+        onClose={() => setIsDonateModalOpen(false)}
       />
 
       {/* Non-intrusive Toast Notification */}
