@@ -337,7 +337,7 @@ export const Header: React.FC<HeaderProps> = ({
             <img
               src="/SynLabs-Logo.png"
               alt="SynLabs Logo"
-              className="h-2.5 sm:h-3 w-auto object-contain rounded-[1px] opacity-95 group-hover:opacity-100 transition-opacity"
+              className="h-2.5 w-[44px] sm:h-3 sm:w-[53px] object-fill rounded-[1px] opacity-95 group-hover:opacity-100 transition-opacity"
             />
           </a>
         </div>
