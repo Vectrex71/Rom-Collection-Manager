@@ -174,7 +174,7 @@ export const FolderPickerCard: React.FC<FolderPickerCardProps> = ({
               <div className="p-3.5 rounded-xl bg-slate-900/50 border border-white/5 space-y-1">
                 <div className="font-semibold text-violet-300 text-xs flex items-center gap-1.5">
                   <Disc className="w-3.5 h-3.5 text-violet-400 shrink-0" />
-                  <span>Multi-Disk & M3U</span>
+                  <span>{language === 'de' ? 'Multi-Disk & M3U' : 'Multi-Disc & M3U'}</span>
                 </div>
                 <p className="text-[11px] text-slate-400 leading-normal">
                   {language === 'de'
@@ -186,7 +186,7 @@ export const FolderPickerCard: React.FC<FolderPickerCardProps> = ({
               <div className="p-3.5 rounded-xl bg-slate-900/50 border border-white/5 space-y-1">
                 <div className="font-semibold text-emerald-300 text-xs flex items-center gap-1.5">
                   <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                  <span>1G1R & Duplikate</span>
+                  <span>{language === 'de' ? '1G1R & Duplikate' : '1G1R & Duplicates'}</span>
                 </div>
                 <p className="text-[11px] text-slate-400 leading-normal">
                   {language === 'de'

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { useTranslation } from '../i18n';
 
 interface ConfirmDialogProps {
@@ -21,20 +21,42 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   onCancel,
 }) => {
   const { t } = useTranslation();
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onCancel();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onCancel]);
+
   if (!isOpen) return null;
 
   const resolvedConfirmLabel = confirmLabel || t('confirm.confirm');
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xl">
-      <div className="frosted-glass-modal rounded-2xl w-full max-w-md p-5 text-slate-100">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xl"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="confirm-dialog-title"
+      onClick={onCancel}
+    >
+      <div
+        className="frosted-glass-modal rounded-2xl w-full max-w-md p-5 text-slate-100"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div>
-          <h3 className="text-sm font-bold text-white">{title}</h3>
+          <h3 id="confirm-dialog-title" className="text-sm font-bold text-white">{title}</h3>
           <p className="text-xs text-slate-300 mt-2 leading-relaxed">{message}</p>
         </div>
 
         <div className="mt-5 flex items-center justify-end gap-2">
           <button
+            type="button"
             onClick={onCancel}
             className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-slate-900/50 text-slate-300 border border-white/15 hover:bg-slate-800 backdrop-blur-xs transition cursor-pointer"
           >
@@ -42,6 +64,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
           </button>
           <button
             id="btn-confirm-dialog-action"
+            type="button"
             onClick={onConfirm}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-bold text-white transition cursor-pointer shadow-md ${
               confirmVariant === 'danger'
@@ -56,4 +79,3 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
     </div>
   );
 };
-

@@ -256,7 +256,7 @@ export const OnlineCoverSearchModal: React.FC<OnlineCoverSearchModalProps> = ({
                   ? 'bg-amber-950/40 text-amber-300 border-amber-500/40'
                   : 'bg-emerald-950/30 text-emerald-300 border-emerald-500/30 hover:border-emerald-500/50'
               }`}
-              title="API-Schlüssel konfigurieren"
+              title={language === 'de' ? 'API-Schlüssel konfigurieren' : 'Configure API key'}
             >
               <Key className="w-4 h-4" />
               <span className="hidden sm:inline">

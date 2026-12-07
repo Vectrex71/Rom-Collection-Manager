@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, RotateCcw, AlertTriangle, CheckCircle2, Terminal, Trash2, Calendar, FileText } from 'lucide-react';
 import { RomFile, UndoSnapshot } from '../types';
 import {
@@ -36,6 +36,17 @@ export const UndoModal: React.FC<UndoModalProps> = ({
   const [isExecuting, setIsExecuting] = useState(false);
   const [progress, setProgress] = useState<{ current: number; total: number; filename: string } | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isExecuting) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, isExecuting, onClose]);
 
   if (!isOpen) return null;
 
@@ -99,7 +110,12 @@ export const UndoModal: React.FC<UndoModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xl">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xl"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !isExecuting) onClose();
+      }}
+    >
       <div className="frosted-glass-modal rounded-2xl w-full max-w-3xl flex flex-col max-h-[90vh] overflow-hidden text-slate-100 shadow-2xl border border-white/15">
         {/* Header */}
         <div className="px-6 py-4 border-b border-white/10 flex items-center justify-between bg-slate-950/50">

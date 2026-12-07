@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { MultiDiscSet, RomFile } from '../types';
 import {
   downloadSingleM3U,
@@ -54,6 +54,20 @@ export const MultiDiscModal: React.FC<MultiDiscModalProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showConfirmModal, setShowConfirmModal] = useState<boolean>(false);
   const [showAdvancedScripts, setShowAdvancedScripts] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || isApplyingDirect) return;
+      if (showConfirmModal) {
+        setShowConfirmModal(false);
+      } else {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, isApplyingDirect, showConfirmModal, onClose]);
 
   if (!isOpen) return null;
 
@@ -169,6 +183,9 @@ export const MultiDiscModal: React.FC<MultiDiscModalProps> = ({
     <div
       id="multi-disc-modal-overlay"
       className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/70 backdrop-blur-xl"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !isApplyingDirect && !showConfirmModal) onClose();
+      }}
     >
       <div
         id="multi-disc-modal-card"
@@ -247,14 +264,15 @@ export const MultiDiscModal: React.FC<MultiDiscModalProps> = ({
               </button>
             ) : (
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full md:w-auto">
-                <button
-                  type="button"
-                  onClick={() => window.open(window.location.href, '_blank')}
+                <a
+                  href={typeof window !== 'undefined' ? window.location.href : '/'}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   className="px-4 py-2.5 font-bold text-xs text-white bg-linear-to-r from-violet-600 to-fuchsia-600 hover:from-violet-500 hover:to-fuchsia-500 rounded-xl shadow-md shadow-violet-900/30 transition flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <ExternalLink className="w-4 h-4" />
                   <span>{language === 'de' ? '🚀 In eigenem Tab öffnen (Vollautomatisch)' : '🚀 Open in New Tab (Direct Access)'}</span>
-                </button>
+                </a>
 
                 <button
                   id="download-bat-btn"

@@ -139,6 +139,7 @@ export async function executeDirectRollback(
     }
 
     const matchingRom = updatedRoms.find((r) => r.id === item.romId);
+    let movedHandles: { fileHandle: any; parentDirHandle: any } | null = null;
 
     if (rootDirectoryHandle && matchingRom) {
       try {
@@ -146,22 +147,12 @@ export async function executeDirectRollback(
           ? item.previousPath.slice(0, item.previousPath.lastIndexOf('/'))
           : '';
 
-        if (!destFolder) {
-          // Move back to root directory
-          await moveOrRenameRomDirect(
-            matchingRom,
-            rootDirectoryHandle,
-            '',
-            item.previousFilename
-          );
-        } else {
-          await moveOrRenameRomDirect(
-            matchingRom,
-            rootDirectoryHandle,
-            destFolder,
-            item.previousFilename
-          );
-        }
+        movedHandles = await moveOrRenameRomDirect(
+          matchingRom,
+          rootDirectoryHandle,
+          destFolder,
+          item.previousFilename
+        );
         revertedCount++;
       } catch (err) {
         console.warn('Rollback-Fehler für:', item.previousFilename, err);
@@ -170,7 +161,7 @@ export async function executeDirectRollback(
       revertedCount++;
     }
 
-    // Update in-memory ROM state
+    // Update in-memory ROM state including refreshed filesystem handles
     updatedRoms = updatedRoms.map((r) => {
       if (r.id === item.romId) {
         return {
@@ -179,6 +170,12 @@ export async function executeDirectRollback(
           originalPath: item.previousPath,
           cleanFilename: item.previousFilename,
           isCleanNamed: false,
+          ...(movedHandles
+            ? {
+                fileHandle: movedHandles.fileHandle,
+                parentDirHandle: movedHandles.parentDirHandle,
+              }
+            : {}),
         };
       }
       return r;

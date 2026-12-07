@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, Download, FileSpreadsheet, FileText, CheckCircle2, Copy } from 'lucide-react';
 import { RomFile } from '../types';
 import { exportCollectionToCsv, exportCollectionToMarkdown, triggerFileDownload } from '../utils/exportManager';
@@ -20,6 +20,15 @@ export const CollectionExportModal: React.FC<CollectionExportModalProps> = ({
   const { t, language } = useTranslation();
   const [copied, setCopied] = useState(false);
   const [exportFormat, setExportFormat] = useState<'csv' | 'markdown'>('csv');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -53,7 +62,12 @@ export const CollectionExportModal: React.FC<CollectionExportModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xl">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xl"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <div className="frosted-glass-modal rounded-2xl w-full max-w-2xl flex flex-col overflow-hidden text-slate-100 shadow-2xl border border-white/15">
         {/* Header */}
         <div className="px-6 py-4 border-b border-white/10 flex items-center justify-between bg-slate-950/50">

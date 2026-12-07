@@ -61,6 +61,17 @@ export const CoverSyncModal: React.FC<CoverSyncModalProps> = ({
     setItems(initialItems);
   }, [initialItems]);
 
+  React.useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isRenamingDirect) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, isRenamingDirect, onClose]);
+
   if (!isOpen) return null;
 
   // Toggle selection
@@ -204,6 +215,9 @@ export const CoverSyncModal: React.FC<CoverSyncModalProps> = ({
       role="dialog"
       aria-modal="true"
       className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-200"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !isRenamingDirect) onClose();
+      }}
     >
       <div className="relative w-full max-w-5xl max-h-[92vh] flex flex-col rounded-2xl bg-slate-900 border border-white/15 shadow-2xl text-slate-100 overflow-hidden">
         {/* Header */}

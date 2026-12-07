@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 interface BackgroundMediaProps {
   isWorking: boolean;
@@ -6,28 +6,36 @@ interface BackgroundMediaProps {
 
 export const BackgroundMedia: React.FC<BackgroundMediaProps> = ({ isWorking }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const [hasLoadedVideo, setHasLoadedVideo] = useState(false);
+
+  useEffect(() => {
+    if (isWorking && !hasLoadedVideo) {
+      setHasLoadedVideo(true);
+    }
+  }, [isWorking, hasLoadedVideo]);
 
   useEffect(() => {
     const video = videoRef.current;
-    if (!video) return;
+    if (!video || !hasLoadedVideo) return;
 
     if (isWorking) {
       const playPromise = video.play();
       if (playPromise !== undefined) {
         playPromise.catch((err) => {
-          // In some browser setups autoplay might be constrained if not muted
           console.warn('Background video play failed:', err);
         });
       }
     } else {
       video.pause();
       try {
-        video.currentTime = 0;
+        if (video.readyState > 0) {
+          video.currentTime = 0;
+        }
       } catch (err) {
         console.warn('Error resetting background video to first frame:', err);
       }
     }
-  }, [isWorking]);
+  }, [isWorking, hasLoadedVideo]);
 
   return (
     <div
@@ -37,12 +45,12 @@ export const BackgroundMedia: React.FC<BackgroundMediaProps> = ({ isWorking }) =
     >
       <video
         ref={videoRef}
-        src="/Background.mp4"
+        src={hasLoadedVideo ? '/Background.mp4' : undefined}
         poster="/Background.jpeg"
         muted
         playsInline
         loop
-        preload="auto"
+        preload="none"
         className="w-full h-full object-cover object-center"
       />
       {/* Deep atmospheric overlay with subtle radial vignette for razor-sharp text legibility and rich contrast */}

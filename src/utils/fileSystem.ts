@@ -338,7 +338,8 @@ export function analyzeDuplicateGroups(
  */
 export function extractDuplicateGroups(
   romFiles: RomFile[],
-  regionPref: RegionPreference = 'europe_first'
+  regionPref: RegionPreference = 'europe_first',
+  language: 'de' | 'en' = 'de'
 ): DuplicateGroup[] {
   const groupsMap = new Map<string, RomFile[]>();
 
@@ -368,8 +369,12 @@ export function extractDuplicateGroups(
     }
 
     const reason = isExact
-      ? '100% identische Bit-Kopie (gleicher SHA-256 Hash). Duplikat kann gefahrlos gelöscht werden.'
-      : 'Mehrere Versionen/Regionen desselben Spiels gefunden. Die sauberste, aktuellste Version wird zum Behalten empfohlen.';
+      ? language === 'de'
+        ? '100% identische Bit-Kopie (gleicher SHA-256 Hash). Duplikat kann gefahrlos gelöscht werden.'
+        : '100% identical bit copy (same SHA-256 hash). Safe to delete duplicate.'
+      : language === 'de'
+      ? 'Mehrere Versionen/Regionen desselben Spiels gefunden. Die sauberste, aktuellste Version wird zum Behalten empfohlen.'
+      : 'Multiple versions/regions of the same game found. The cleanest, most recent version is recommended to keep.';
 
     result.push({
       id: groupId,
@@ -431,17 +436,33 @@ export async function moveRomToDeletedFolderDirect(
   }
 }
 
+export interface DirectFileMoveResult {
+  fileHandle: any;
+  parentDirHandle: any;
+}
+
 /**
- * Renames a ROM file in place within its current directory
+ * Renames a ROM file in place within its current directory and returns updated handles
  */
 export async function renameRomInPlaceDirect(
   rom: RomFile,
   newFilename: string
-): Promise<boolean> {
+): Promise<DirectFileMoveResult | null> {
   if (rom.fileHandle) {
     if (typeof rom.fileHandle.move === 'function') {
       await rom.fileHandle.move(newFilename);
-      return true;
+      let updatedHandle = rom.fileHandle;
+      if (rom.parentDirHandle) {
+        try {
+          updatedHandle = await rom.parentDirHandle.getFileHandle(newFilename);
+        } catch {
+          // keep moved handle reference
+        }
+      }
+      return {
+        fileHandle: updatedHandle,
+        parentDirHandle: rom.parentDirHandle,
+      };
     }
 
     if (rom.parentDirHandle) {
@@ -494,27 +515,31 @@ export async function renameRomInPlaceDirect(
         }
       }
 
-      return true;
+      return {
+        fileHandle: newFileHandle,
+        parentDirHandle: rom.parentDirHandle,
+      };
     }
   }
-  return false;
+  return null;
 }
 
 /**
- * Renames or moves a file into a target folder using FileSystemAccessAPI
+ * Renames or moves a file into a target folder using FileSystemAccessAPI and returns updated handles
  */
 export async function moveOrRenameRomDirect(
   rom: RomFile,
   rootDirectoryHandle: any,
   targetFolder: string,
   newFilename: string
-): Promise<boolean> {
+): Promise<DirectFileMoveResult | null> {
   const currentFolder = rom.originalPath.includes('/')
-    ? rom.originalPath.slice(0, rom.originalPath.lastIndexOf('/'))
+    ? rom.originalPath.slice(0, rom.originalPath.lastIndexOf('/')).replace(/^\/+|\/+$/g, '')
     : '';
+  const normalizedTarget = (targetFolder || '').replace(/^\/+|\/+$/g, '');
 
-  // In-place rename if target folder is the same
-  if (!targetFolder || targetFolder === currentFolder) {
+  // In-place rename only if source and destination folder are identical
+  if (normalizedTarget === currentFolder) {
     return renameRomInPlaceDirect(rom, newFilename);
   }
 
@@ -522,9 +547,9 @@ export async function moveOrRenameRomDirect(
     throw new Error('Kein Root-Ordner Handle vorhanden.');
   }
 
-  // Get or create target directory
+  // Get or create target directory (empty normalizedTarget = rootDirectoryHandle)
   let targetDirHandle = rootDirectoryHandle;
-  const parts = targetFolder.split('/').filter(Boolean);
+  const parts = normalizedTarget.split('/').filter(Boolean);
   for (const part of parts) {
     targetDirHandle = await targetDirHandle.getDirectoryHandle(part, { create: true });
   }
@@ -533,7 +558,16 @@ export async function moveOrRenameRomDirect(
     // Check if move method is supported (Chrome 111+)
     if (typeof rom.fileHandle.move === 'function') {
       await rom.fileHandle.move(targetDirHandle, newFilename);
-      return true;
+      let updatedHandle = rom.fileHandle;
+      try {
+        updatedHandle = await targetDirHandle.getFileHandle(newFilename);
+      } catch {
+        // keep moved handle reference
+      }
+      return {
+        fileHandle: updatedHandle,
+        parentDirHandle: targetDirHandle,
+      };
     }
 
     // Fallback: Copy content then delete source
@@ -571,7 +605,10 @@ export async function moveOrRenameRomDirect(
       }
     }
 
-    return true;
+    return {
+      fileHandle: newFileHandle,
+      parentDirHandle: targetDirHandle,
+    };
   }
 
   throw new Error('Direkter Schreibzugriff ist für diese Datei nicht verfügbar.');

@@ -55,6 +55,7 @@ export const ArchiveBiosDownloaderModal: React.FC<ArchiveBiosDownloaderModalProp
   const [liveResults, setLiveResults] = useState<any[]>([]);
   const [isSearchingLive, setIsSearchingLive] = useState(false);
   const [activeTab, setActiveTab] = useState<'verified' | 'live'>('verified');
+  const [fallbackSearch, setFallbackSearch] = useState<{ filename: string; url: string } | null>(null);
 
   // Initialize search query when target requirement or system code changes
   useEffect(() => {
@@ -106,8 +107,8 @@ export const ArchiveBiosDownloaderModal: React.FC<ArchiveBiosDownloaderModalProp
   }, [searchQuery, selectedCategory]);
 
   // Live Archive.org search handler
-  const handleLiveArchiveSearch = async () => {
-    const term = searchQuery.trim() || targetRequirement?.filename || '';
+  const handleLiveArchiveSearch = async (overrideQuery?: string) => {
+    const term = (overrideQuery ?? searchQuery).trim() || targetRequirement?.filename || '';
     if (!term) return;
 
     setIsSearchingLive(true);
@@ -161,13 +162,16 @@ export const ArchiveBiosDownloaderModal: React.FC<ArchiveBiosDownloaderModalProp
       );
     } catch (err: any) {
       console.error('Error downloading from Archive.org:', err);
-      // Fallback: Open reliable Archive.org search page so user never hits a dead 404 page
+      // Fallback: Provide direct clickable Archive.org search link and trigger in-modal live search (no popup blocker)
       const searchUrl = `https://archive.org/search?query=${encodeURIComponent(entry.filename)}`;
-      window.open(searchUrl, '_blank');
+      setFallbackSearch({ filename: entry.filename, url: searchUrl });
+      setSearchQuery(entry.filename);
+      setActiveTab('live');
+      handleLiveArchiveSearch(entry.filename);
       showToast(
         language === 'de'
-          ? `Direkt-Download nicht verfügbar (404). Archive.org-Suche für ${entry.filename} geöffnet.`
-          : `Direct download not available. Opened Archive.org search for ${entry.filename}.`,
+          ? `Direkt-Download nicht verfügbar. Live-Suche für ${entry.filename} gestartet.`
+          : `Direct download unavailable. Started live Archive.org search for ${entry.filename}.`,
         'info'
       );
     } finally {
@@ -268,11 +272,31 @@ export const ArchiveBiosDownloaderModal: React.FC<ArchiveBiosDownloaderModalProp
           <button
             onClick={onClose}
             className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
-            title="Schließen"
+            title={language === 'de' ? 'Schließen' : 'Close'}
           >
             <X className="w-5 h-5" />
           </button>
         </div>
+
+        {/* Inline Fallback Banner if direct Archive.org file link returned 404 */}
+        {fallbackSearch && (
+          <div className="mx-5 sm:mx-6 mt-4 p-3 rounded-xl bg-amber-950/40 border border-amber-500/30 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-100 shrink-0">
+            <span>
+              {language === 'de'
+                ? `Direktlink für „${fallbackSearch.filename}“ nicht mehr verfügbar. Nutze die Live-Suche oder öffne Archive.org direkt:`
+                : `Direct file link for "${fallbackSearch.filename}" is unavailable. Use live search below or open Archive.org directly:`}
+            </span>
+            <a
+              href={fallbackSearch.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 font-semibold inline-flex items-center gap-1.5 transition"
+            >
+              <span>{language === 'de' ? 'Auf Archive.org suchen' : 'Search on Archive.org'}</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          </div>
+        )}
 
         {/* Target Requirement Spotlight (when opened from a missing row) */}
         {targetRequirement && (
@@ -477,7 +501,11 @@ export const ArchiveBiosDownloaderModal: React.FC<ArchiveBiosDownloaderModalProp
                           onClick={() => handleSaveLocallyToDirectory(entry)}
                           disabled={isSavingLocally || isDownloading}
                           className="px-3.5 py-2 rounded-xl text-xs font-bold text-white bg-linear-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 border border-white/20 transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shadow-md"
-                          title="Schreibt die Datei direkt in deinen geöffneten BIOS-Ordner"
+                          title={
+                            language === 'de'
+                              ? 'Schreibt die Datei direkt in deinen geöffneten BIOS-Ordner'
+                              : 'Writes the file directly into your opened BIOS folder'
+                          }
                         >
                           {isSavingLocally ? (
                             <>
@@ -503,7 +531,11 @@ export const ArchiveBiosDownloaderModal: React.FC<ArchiveBiosDownloaderModalProp
                         onClick={() => handleDownloadFile(entry)}
                         disabled={isDownloading || isSavingLocally}
                         className="px-3.5 py-2 rounded-xl text-xs font-bold text-slate-200 bg-slate-800/90 hover:bg-slate-700 border border-white/15 transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                        title="Lädt die Datei auf deinen Computer herunter"
+                        title={
+                          language === 'de'
+                            ? 'Lädt die Datei auf deinen Computer herunter'
+                            : 'Downloads the file to your computer'
+                        }
                       >
                         {isDownloading ? (
                           <>

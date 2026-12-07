@@ -366,7 +366,7 @@ export const RomCatalog: React.FC<RomCatalogProps> = ({
                   value={rom.platform}
                   onChange={(e) => onChangePlatform?.(rom.id, e.target.value as PlatformCode)}
                   className="shrink-0 px-2 py-1 rounded-lg border border-white/15 bg-slate-900/50 backdrop-blur-xs text-xs font-bold text-slate-200 cursor-pointer max-w-[140px] truncate"
-                  title="System zuweisen / Plattform ändern"
+                  title={language === 'de' ? 'System zuweisen / Plattform ändern' : 'Assign system / change platform'}
                 >
                   {getGroupedPlatforms().map((grp) => (
                     <optgroup key={grp.label} label={grp.label} className="bg-slate-950 font-bold text-violet-300">
@@ -377,7 +377,9 @@ export const RomCatalog: React.FC<RomCatalogProps> = ({
                       ))}
                     </optgroup>
                   ))}
-                  <option value="OTHER" className="bg-slate-900 text-white font-bold">OTHER - Nicht zugeordnet</option>
+                  <option value="OTHER" className="bg-slate-900 text-white font-bold">
+                    {language === 'de' ? 'OTHER - Nicht zugeordnet' : 'OTHER - Unassigned'}
+                  </option>
                 </select>
 
                 {/* Title & Path */}

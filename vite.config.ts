@@ -11,6 +11,7 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
+        injectRegister: false,
         includeAssets: [
           'favicon.ico',
           'favicon.png',
@@ -29,7 +30,7 @@ export default defineConfig(() => {
           short_name: 'ROM Manager',
           description:
             'Scanne, katalogisiere und bereinige deine ROM-Sammlung mit No-Intro-Standards, 1G1R-Kuration, Schutz für Fan-Translations & Romhacks, automatischen M3U-Playlists für Multi-Disk-Spiele und 3D-Cover-Studio.',
-          theme_color: '#0f172a',
+          theme_color: '#090d16',
           background_color: '#090d16',
           display: 'standalone',
           orientation: 'any',

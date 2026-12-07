@@ -10,9 +10,7 @@ import {
   FolderSync,
   Layers,
   FileText,
-  Copy,
   Check,
-  Disc,
   RefreshCw,
   Upload,
   Info,
@@ -39,6 +37,8 @@ import {
 } from '../utils/biosAnalyzer';
 import { BiosRequirement } from '../data/biosDatabase';
 import { ArchiveBiosDownloaderModal } from './ArchiveBiosDownloaderModal';
+import { BiosSystemsGrid } from './bios/BiosSystemsGrid';
+import { BiosScriptModal } from './bios/BiosScriptModal';
 import { useTranslation } from '../i18n';
 
 interface BiosStudioViewProps {
@@ -90,8 +90,6 @@ export const BiosStudioView: React.FC<BiosStudioViewProps> = ({
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState<{ current: number; total: number; text: string } | null>(null);
   const [showScriptModal, setShowScriptModal] = useState(false);
-  const [scriptType, setScriptType] = useState<'windows' | 'unix'>('windows');
-  const [copiedScript, setCopiedScript] = useState(false);
 
   // Archive.org Downloader modal state
   const [isArchiveModalOpen, setIsArchiveModalOpen] = useState(false);
@@ -817,7 +815,11 @@ export const BiosStudioView: React.FC<BiosStudioViewProps> = ({
                     onClick={handleCleanAndOrganizeBiosInPlace}
                     disabled={isExporting}
                     className="p-3.5 rounded-xl font-bold text-xs text-white bg-violet-600 hover:bg-violet-500 shadow-md shadow-violet-950/60 flex flex-col items-start gap-1 transition cursor-pointer border border-white/20 text-left"
-                    title="Benennt BIOS-Dateien direkt im Verzeichnis um und verschiebt Duplikate"
+                    title={
+                      language === 'de'
+                        ? 'Benennt BIOS-Dateien direkt im Verzeichnis um und verschiebt Duplikate'
+                        : 'Renames BIOS files directly in the folder and handles duplicates'
+                    }
                   >
                     <div className="flex items-center gap-1.5 w-full justify-between">
                       <span className="flex items-center gap-1.5 font-bold">
@@ -1352,172 +1354,12 @@ export const BiosStudioView: React.FC<BiosStudioViewProps> = ({
 
           {/* TAB 1: System Readiness Cards */}
           {activeTab === 'systems' && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              {filteredSystems.map((sys) => {
-                const isComplete = sys.status === 'complete';
-                const isPartial = sys.status === 'partial';
-
-                return (
-                  <div
-                    key={sys.system}
-                    className={`frosted-glass rounded-2xl p-5 border transition shadow-lg space-y-4 ${
-                      isComplete
-                        ? 'border-emerald-500/30 hover:border-emerald-500/50'
-                        : isPartial
-                        ? 'border-amber-500/30 hover:border-amber-500/50'
-                        : 'border-white/10 hover:border-white/20'
-                    }`}
-                  >
-                    {/* Card Header */}
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-3">
-                        <div
-                          className={`w-10 h-10 rounded-xl flex items-center justify-center font-bold text-xs border shadow-xs ${
-                            isComplete
-                              ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-400'
-                              : isPartial
-                              ? 'bg-amber-950/60 border-amber-500/40 text-amber-400'
-                              : 'bg-slate-900/60 border-white/10 text-slate-400'
-                          }`}
-                        >
-                          <Disc className="w-5 h-5" />
-                        </div>
-
-                        <div>
-                          <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                            <span>{sys.systemName}</span>
-                            <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-slate-800 border border-white/10 text-slate-300">
-                              {sys.category}
-                            </span>
-                          </h3>
-                          <p className="text-[11px] text-slate-400 font-medium">
-                            {sys.foundCount} / {sys.requirements.length} {language === 'de' ? 'Dateien gefunden' : 'files found'}
-                          </p>
-                        </div>
-                      </div>
-
-                      {/* Readiness Pill & Quick Archive Button */}
-                      <div className="text-right flex flex-col sm:items-end gap-1.5">
-                        <span
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border shadow-xs ${
-                            isComplete
-                              ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300'
-                              : isPartial
-                              ? 'bg-amber-950/60 border-amber-500/40 text-amber-300'
-                              : 'bg-slate-900/80 border-white/10 text-slate-400'
-                          }`}
-                        >
-                          {isComplete ? (
-                            <>
-                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                              <span>100% {language === 'de' ? 'Bereit' : 'Ready'}</span>
-                            </>
-                          ) : isPartial ? (
-                            <>
-                              <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
-                              <span>{sys.percentage}% {language === 'de' ? 'Teilweise' : 'Partial'}</span>
-                            </>
-                          ) : (
-                            <>
-                              <XCircle className="w-3.5 h-3.5 text-slate-500" />
-                              <span>{language === 'de' ? 'Fehlt' : 'Missing'}</span>
-                            </>
-                          )}
-                        </span>
-
-                        {!isComplete && (
-                          <button
-                            onClick={() => handleOpenArchiveSearchForSystem(sys.system)}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[10.5px] font-bold text-violet-200 hover:text-white bg-violet-950/60 hover:bg-violet-900/80 border border-violet-500/30 transition cursor-pointer"
-                            title={language === 'de' ? 'Sucht fehlende BIOS für dieses System auf Archive.org' : 'Find missing BIOS on Archive.org'}
-                          >
-                            <Globe className="w-3 h-3 text-amber-300" />
-                            <span>{language === 'de' ? 'Auf Archive.org suchen' : 'Find on Archive.org'}</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Requirements List */}
-                    <div className="space-y-2 pt-1">
-                      {sys.requirements.map(({ req, foundFile }) => {
-                        const isFound = Boolean(foundFile);
-                        const isExact = foundFile?.status === 'verified_exact';
-                        const isRenamed = foundFile?.status === 'needs_rename';
-
-                        return (
-                          <div
-                            key={req.id}
-                            className={`p-3 rounded-xl border text-xs transition ${
-                              isExact
-                                ? 'bg-emerald-950/20 border-emerald-500/30'
-                                : isRenamed
-                                ? 'bg-amber-950/25 border-amber-500/35'
-                                : 'bg-slate-950/40 border-white/5 opacity-75'
-                            }`}
-                          >
-                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                              {/* Left: Target file info */}
-                              <div className="space-y-1">
-                                <div className="flex items-center gap-2 flex-wrap">
-                                  <span className="font-mono font-bold text-white">
-                                    {req.targetSubpath}{req.filename}
-                                  </span>
-                                  <span className="text-[10px] px-1.5 py-0.2 rounded bg-slate-800 text-slate-300 font-semibold border border-white/10">
-                                    {req.region}
-                                  </span>
-                                  {req.importance === 'essential' && (
-                                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-rose-950/60 border border-rose-500/30 text-rose-300 font-semibold">
-                                      {language === 'de' ? 'Pflicht' : 'Essential'}
-                                    </span>
-                                  )}
-                                </div>
-                                <p className="text-[11px] text-slate-400">{req.description}</p>
-                              </div>
-
-                              {/* Right: Match Status */}
-                              <div className="shrink-0 text-right">
-                                {isExact ? (
-                                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-400 bg-emerald-950/50 px-2 py-0.5 rounded-lg border border-emerald-500/30">
-                                    <CheckCircle2 className="w-3.5 h-3.5" />
-                                    <span>{language === 'de' ? 'Verifiziert' : 'Verified'}</span>
-                                  </span>
-                                ) : isRenamed ? (
-                                  <div className="space-y-0.5">
-                                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-300 bg-amber-950/60 px-2 py-0.5 rounded-lg border border-amber-500/30">
-                                      <FileCheck2 className="w-3 h-3" />
-                                      <span>{language === 'de' ? 'Wird umbenannt' : 'Will rename'}</span>
-                                    </span>
-                                    <p className="text-[10px] font-mono text-slate-400 truncate max-w-[140px]" title={foundFile?.sourceFilename}>
-                                      von: {foundFile?.sourceFilename}
-                                    </p>
-                                  </div>
-                                ) : (
-                                  <div className="flex flex-col sm:items-end gap-1.5">
-                                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-400 bg-rose-950/40 px-2 py-0.5 rounded-lg border border-rose-500/20">
-                                      <XCircle className="w-3.5 h-3.5 text-rose-400" />
-                                      <span>{language === 'de' ? 'Fehlt' : 'Missing'}</span>
-                                    </span>
-                                    <button
-                                      onClick={() => handleOpenArchiveSearchForRequirement(req)}
-                                      className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-[10.5px] font-bold text-violet-200 hover:text-white bg-linear-to-r from-violet-600/80 to-indigo-600/80 hover:from-violet-500 hover:to-indigo-500 border border-violet-400/30 transition shadow-xs cursor-pointer"
-                                      title={language === 'de' ? `Sucht ${req.filename} auf Archive.org und lädt es herunter` : `Find ${req.filename} on Archive.org`}
-                                    >
-                                      <Globe className="w-3 h-3 text-amber-300" />
-                                      <span>{language === 'de' ? 'Aus Archive.org laden' : 'Get from Archive.org'}</span>
-                                    </button>
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+            <BiosSystemsGrid
+              systems={filteredSystems}
+              language={language}
+              onOpenArchiveSearchForSystem={handleOpenArchiveSearchForSystem}
+              onOpenArchiveSearchForRequirement={handleOpenArchiveSearchForRequirement}
+            />
           )}
 
           {/* TAB 2: Clean Official BIOS (Target Export Set) */}
@@ -1806,93 +1648,14 @@ export const BiosStudioView: React.FC<BiosStudioViewProps> = ({
       )}
 
       {/* Script Modal */}
-      {showScriptModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md">
-          <div className="frosted-glass-modal rounded-2xl w-full max-w-2xl overflow-hidden border border-white/10 shadow-2xl flex flex-col max-h-[85vh]">
-            <div className="px-6 py-4 bg-slate-900/60 border-b border-white/10 flex items-center justify-between">
-              <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                <FileText className="w-4 h-4 text-violet-400" />
-                <span>{language === 'de' ? 'Export-Skript für automatische Bereinigung' : 'Export Script for Clean BIOS'}</span>
-              </h3>
-              <button
-                onClick={() => setShowScriptModal(false)}
-                className="text-slate-400 hover:text-white text-xs px-2 py-1 rounded-lg cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="p-6 space-y-4 overflow-y-auto">
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => setScriptType('windows')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                    scriptType === 'windows' ? 'bg-violet-600 text-white' : 'bg-slate-800 text-slate-400'
-                  }`}
-                >
-                  Windows (.bat)
-                </button>
-                <button
-                  onClick={() => setScriptType('unix')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                    scriptType === 'unix' ? 'bg-violet-600 text-white' : 'bg-slate-800 text-slate-400'
-                  }`}
-                >
-                  macOS / Linux (.sh)
-                </button>
-              </div>
-
-              <div className="relative">
-                <pre className="p-4 rounded-xl bg-slate-950 border border-white/10 font-mono text-xs text-slate-300 overflow-x-auto max-h-64 leading-relaxed">
-                  {generateBiosScript(scannedFiles, scriptType, {
-                    includeExtras: false,
-                    removeDuplicates,
-                    language,
-                  })}
-                </pre>
-                <button
-                  onClick={() => {
-                    navigator.clipboard.writeText(
-                      generateBiosScript(scannedFiles, scriptType, {
-                        includeExtras: false,
-                        removeDuplicates,
-                        language,
-                      })
-                    );
-                    setCopiedScript(true);
-                    setTimeout(() => setCopiedScript(false), 2000);
-                  }}
-                  className="absolute top-3 right-3 px-2.5 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-200 text-xs font-semibold flex items-center gap-1.5 border border-white/10 cursor-pointer"
-                >
-                  {copiedScript ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                  <span>{copiedScript ? (language === 'de' ? 'Kopiert!' : 'Copied!') : (language === 'de' ? 'Kopieren' : 'Copy')}</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="px-6 py-4 bg-slate-900/60 border-t border-white/10 flex items-center justify-between">
-              <button
-                onClick={() => handleDownloadScript(scriptType)}
-                className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 transition cursor-pointer flex items-center gap-1.5 shadow-md shadow-emerald-950/40"
-              >
-                <Download className="w-3.5 h-3.5 text-emerald-200" />
-                <span>
-                  {scriptType === 'windows'
-                    ? (language === 'de' ? '⚡ Organize_Official_BIOS.bat herunterladen' : '⚡ Download Organize_Official_BIOS.bat')
-                    : (language === 'de' ? '⚡ organize_official_bios.sh herunterladen' : '⚡ Download organize_official_bios.sh')}
-                </span>
-              </button>
-
-              <button
-                onClick={() => setShowScriptModal(false)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 transition cursor-pointer"
-              >
-                {language === 'de' ? 'Schließen' : 'Close'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <BiosScriptModal
+        isOpen={showScriptModal}
+        onClose={() => setShowScriptModal(false)}
+        scannedFiles={scannedFiles}
+        removeDuplicates={removeDuplicates}
+        language={language}
+        onDownloadScript={handleDownloadScript}
+      />
 
       {/* Archive.org BIOS Search & Downloader Modal */}
       <ArchiveBiosDownloaderModal

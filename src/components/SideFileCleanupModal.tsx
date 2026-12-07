@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   X,
   Trash2,
@@ -59,6 +59,17 @@ export const SideFileCleanupModal: React.FC<SideFileCleanupModalProps> = ({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => {
     return new Set(detectedSideFiles.map((f) => f.id));
   });
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isProcessing && !showDeleteConfirm) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, isProcessing, showDeleteConfirm, onClose]);
 
   if (!isOpen) return null;
 
@@ -224,7 +235,12 @@ export const SideFileCleanupModal: React.FC<SideFileCleanupModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-md">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-md"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !isProcessing && !showDeleteConfirm) onClose();
+      }}
+    >
       <div className="frosted-glass-modal rounded-3xl max-w-4xl w-full max-h-[92vh] flex flex-col text-slate-100 shadow-2xl border border-white/15 overflow-hidden animate-in fade-in zoom-in-95 duration-200">
         {/* Header */}
         <div className="px-6 py-4 border-b border-white/10 flex items-center justify-between shrink-0 bg-slate-900/40">

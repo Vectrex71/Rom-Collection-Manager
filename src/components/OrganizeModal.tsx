@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { X, ArrowRight, Search, ShieldCheck, Gamepad2, FileCheck, Check, Sparkles, Filter, Image as ImageIcon } from 'lucide-react';
 import { OrganizeActionItem, RomFile, MultiDiscSet, HandheldPresetId } from '../types';
 import { generatePowerShellScript, generateBashScript, generateBatchScript } from '../utils/scriptGenerator';
@@ -53,10 +53,6 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
     );
   }, [coverSyncItems]);
 
-  if (!isOpen) return null;
-
-  const selectedCount = actions.filter((a) => a.selected).length;
-
   // Filter actions by search query and type
   const filteredActions = useMemo(() => {
     return actions.filter((act) => {
@@ -97,6 +93,21 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
     return conflicts;
   }, [actions]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isExecuting) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, isExecuting, onClose]);
+
+  if (!isOpen) return null;
+
+  const selectedCount = actions.filter((a) => a.selected).length;
+
   const handleDownloadBatch = () => {
     const script = generateBatchScript(actions, duplicatesToDelete, multiDiscSets, true, syncCovers ? coverSyncItems : []);
     const blob = new Blob([script], { type: 'text/plain;charset=utf-8' });
@@ -131,7 +142,12 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/75 backdrop-blur-xl">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/75 backdrop-blur-xl"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !isExecuting) onClose();
+      }}
+    >
       <div className="frosted-glass-modal rounded-2xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden text-slate-100 shadow-2xl border border-white/15">
         {/* Modal Header */}
         <div className="px-5 py-3.5 border-b border-white/10 flex items-center justify-between bg-slate-950/50">

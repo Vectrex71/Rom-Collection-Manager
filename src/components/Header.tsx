@@ -1,5 +1,5 @@
 import React from 'react';
-import { Gamepad2, Sparkles, RotateCcw, Download, FolderOpen, Box, Disc, Cpu, Image as ImageIcon, BookOpen, Heart } from 'lucide-react';
+import { Gamepad2, RotateCcw, Download, FolderOpen, Box, Disc, Cpu, Image as ImageIcon, BookOpen, Heart } from 'lucide-react';
 import { RomFile } from '../types';
 import { useTranslation } from '../i18n';
 
@@ -11,17 +11,13 @@ interface HeaderProps {
   sideFileCount?: number;
   coverSyncCount?: number;
   currentView?: 'manager' | 'landing' | 'cover3d' | 'bios';
-  collectionMode?: 'autopilot' | 'wizard' | 'catalog';
-  onToggleCollectionMode?: (mode: 'autopilot' | 'wizard' | 'catalog') => void;
   onToggleView?: (view: 'manager' | 'landing' | 'cover3d' | 'bios') => void;
   onOpenFolderPicker: () => void;
-  onOpenAiEnhancer: () => void;
   onOpenOrganizeModal: () => void;
   onOpenMultiDiscModal?: () => void;
   onOpenExportModal?: () => void;
   onOpenUndoModal?: () => void;
   onOpenSideFileModal?: () => void;
-  onOpenCover3dModal?: () => void;
   onOpenCoverSyncModal?: () => void;
   onOpenDonateModal?: () => void;
 }
@@ -34,25 +30,18 @@ export const Header: React.FC<HeaderProps> = ({
   sideFileCount = 0,
   coverSyncCount = 0,
   currentView = 'manager',
-  collectionMode = 'autopilot',
-  onToggleCollectionMode,
   onToggleView,
   onOpenFolderPicker,
-  onOpenAiEnhancer,
   onOpenOrganizeModal,
   onOpenMultiDiscModal,
   onOpenExportModal,
   onOpenUndoModal,
   onOpenSideFileModal,
-  onOpenCover3dModal,
   onOpenCoverSyncModal,
   onOpenDonateModal,
 }) => {
   const { language, setLanguage, t } = useTranslation();
   const duplicateCount = roms.filter((r) => r.isDuplicate && r.recommendedAction === 'delete').length;
-  const unorganizedCount = roms.filter(
-    (r) => !r.originalPath.startsWith(r.targetFolder) || !r.isCleanNamed
-  ).length;
 
   return (
     <header className="frosted-glass-header sticky top-0 z-30 text-slate-100 backdrop-blur-xl">
@@ -92,10 +81,7 @@ export const Header: React.FC<HeaderProps> = ({
               {/* 2. SAMMLUNG */}
               <button
                 id="nav-tab-collection"
-                onClick={() => {
-                  onToggleView('manager');
-                  if (onToggleCollectionMode) onToggleCollectionMode('autopilot');
-                }}
+                onClick={() => onToggleView('manager')}
                 className={`px-3 py-1.2 rounded-lg font-medium transition-all duration-200 cursor-pointer flex items-center gap-1.5 ${
                   currentView === 'manager'
                     ? 'bg-linear-to-r from-violet-600 to-fuchsia-600 text-white font-bold shadow-md shadow-violet-900/40 border border-white/15'
@@ -199,7 +185,7 @@ export const Header: React.FC<HeaderProps> = ({
                   title={t('header.sideFilesTitle')}
                 >
                   <FolderOpen className="w-3.5 h-3.5 text-amber-400" />
-                  <span className="hidden md:inline">Side-Files</span>
+                  <span className="hidden md:inline">{language === 'de' ? 'Begleitdateien' : 'Side Files'}</span>
                   <span className="bg-amber-500/20 px-1.5 py-0.2 rounded-full text-[10px] font-bold">
                     {sideFileCount}
                   </span>
@@ -214,7 +200,7 @@ export const Header: React.FC<HeaderProps> = ({
                   title={t('header.multiDiscTitle')}
                 >
                   <Disc className="w-3.5 h-3.5 text-violet-300" />
-                  <span className="hidden md:inline">Multi-Disk</span>
+                  <span className="hidden md:inline">{t('header.multiDisc')}</span>
                   <span className="bg-violet-500/20 px-1.5 py-0.2 rounded-full text-[10px] font-bold">
                     {multiDiscCount}
                   </span>
@@ -229,7 +215,12 @@ export const Header: React.FC<HeaderProps> = ({
                   title={t('header.coverSyncTitle')}
                 >
                   <ImageIcon className="w-3.5 h-3.5 text-cyan-300" />
-                  <span className="hidden md:inline">Cover-Sync</span>
+                  <span className="hidden md:inline">{t('header.coverSync')}</span>
+                  {coverSyncCount > 0 && (
+                    <span className="bg-cyan-500/20 px-1.5 py-0.2 rounded-full text-[10px] font-bold">
+                      {coverSyncCount}
+                    </span>
+                  )}
                 </button>
               )}
 
