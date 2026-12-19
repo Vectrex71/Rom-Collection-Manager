@@ -29,6 +29,9 @@ const Cover3dStudioView = lazy(() =>
 const BiosStudioView = lazy(() =>
   import('./components/BiosStudioView').then((m) => ({ default: m.BiosStudioView }))
 );
+const FolderMergeCopyModal = lazy(() =>
+  import('./components/FolderMergeCopyModal').then((m) => ({ default: m.FolderMergeCopyModal }))
+);
 import { analyzeCoverSync, renameCoverFileDirect } from './utils/coverSyncManager';
 import {
   RomFile,
@@ -163,6 +166,7 @@ export default function App() {
   const [isSideFileModalOpen, setIsSideFileModalOpen] = useState(false);
   const [isCoverSyncModalOpen, setIsCoverSyncModalOpen] = useState(false);
   const [isDonateModalOpen, setIsDonateModalOpen] = useState(false);
+  const [isMergeCopyModalOpen, setIsMergeCopyModalOpen] = useState(false);
 
   // Cover synchronization analysis
   const coverSyncData = useMemo(() => {
@@ -1545,6 +1549,7 @@ export default function App() {
         onOpenSideFileModal={() => setIsSideFileModalOpen(true)}
         onOpenCoverSyncModal={() => setIsCoverSyncModalOpen(true)}
         onOpenDonateModal={() => setIsDonateModalOpen(true)}
+        onOpenMergeCopyModal={() => setIsMergeCopyModalOpen(true)}
       />
 
       {/* Main Content Area */}
@@ -1558,6 +1563,7 @@ export default function App() {
             hasLoadedRoms={roms.length > 0}
             onOpenCover3dModal={() => setCurrentView('cover3d')}
             onOpenBiosStudio={() => setCurrentView('bios')}
+            onOpenMergeCopyModal={() => setIsMergeCopyModalOpen(true)}
           />
         ) : currentView === 'cover3d' ? (
           /* Full-width 3D Cover Studio Workspace (lazy-loaded) */
@@ -1880,6 +1886,19 @@ export default function App() {
         isOpen={isDonateModalOpen}
         onClose={() => setIsDonateModalOpen(false)}
       />
+
+      {/* Safe Folder Merge Copy (A -> B) Modal */}
+      {isMergeCopyModalOpen && (
+        <Suspense fallback={null}>
+          <FolderMergeCopyModal
+            isOpen={isMergeCopyModalOpen}
+            onClose={() => setIsMergeCopyModalOpen(false)}
+            currentDirectoryHandle={directoryHandle}
+            currentFolderName={folderName}
+            showToast={showToast}
+          />
+        </Suspense>
+      )}
 
       {/* Non-intrusive Toast Notification */}
       {toast && (

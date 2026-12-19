@@ -24,6 +24,7 @@ interface LandingPageProps {
   hasLoadedRoms?: boolean;
   onOpenCover3dModal?: () => void;
   onOpenBiosStudio?: () => void;
+  onOpenMergeCopyModal?: () => void;
 }
 
 export const LandingPage: React.FC<LandingPageProps> = ({
@@ -31,6 +32,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   hasLoadedRoms = false,
   onOpenCover3dModal,
   onOpenBiosStudio,
+  onOpenMergeCopyModal,
 }) => {
   const { t, language } = useTranslation();
   const [activeTab, setActiveTab] = useState<'after' | 'before'>('after');
@@ -108,6 +110,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             >
               <Cpu className="w-4 h-4 text-purple-400" />
               <span>{language === 'de' ? 'Bios' : 'Bios'}</span>
+            </button>
+          )}
+
+          {onOpenMergeCopyModal && (
+            <button
+              id="landing-hero-cta-merge-copy"
+              onClick={onOpenMergeCopyModal}
+              className="px-5 py-3.5 rounded-xl font-bold text-sm text-emerald-100 bg-emerald-950/50 hover:bg-emerald-900/70 border border-emerald-500/35 hover:border-emerald-400/60 backdrop-blur-md transition flex items-center gap-2 shadow-xs cursor-pointer"
+            >
+              <FolderSync className="w-4 h-4 text-emerald-400" />
+              <span>{language === 'de' ? 'Kopieren A → B' : 'Copy A → B'}</span>
             </button>
           )}
         </div>

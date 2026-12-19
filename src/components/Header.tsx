@@ -1,5 +1,5 @@
 import React from 'react';
-import { Gamepad2, RotateCcw, Download, FolderOpen, Box, Disc, Cpu, Image as ImageIcon, BookOpen, Heart } from 'lucide-react';
+import { Gamepad2, RotateCcw, Download, FolderOpen, FolderSync, Box, Disc, Cpu, Image as ImageIcon, BookOpen, Heart } from 'lucide-react';
 import { RomFile } from '../types';
 import { useTranslation } from '../i18n';
 
@@ -20,6 +20,7 @@ interface HeaderProps {
   onOpenSideFileModal?: () => void;
   onOpenCoverSyncModal?: () => void;
   onOpenDonateModal?: () => void;
+  onOpenMergeCopyModal?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -39,6 +40,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenSideFileModal,
   onOpenCoverSyncModal,
   onOpenDonateModal,
+  onOpenMergeCopyModal,
 }) => {
   const { language, setLanguage, t } = useTranslation();
   const duplicateCount = roms.filter((r) => r.isDuplicate && r.recommendedAction === 'delete').length;
@@ -242,6 +244,21 @@ export const Header: React.FC<HeaderProps> = ({
             >
               <FolderOpen className="w-3.5 h-3.5 text-slate-300" />
               <span>{folderName ? (language === 'de' ? 'Ordner wechseln' : 'Change Folder') : t('header.scanFolder')}</span>
+            </button>
+          )}
+
+          {/* Safe Folder Merge Copy (A -> B) Button */}
+          {onOpenMergeCopyModal && (
+            <button
+              id="btn-open-merge-copy-modal"
+              type="button"
+              onClick={onOpenMergeCopyModal}
+              className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-950/60 hover:bg-emerald-900/80 text-emerald-300 border border-emerald-500/35 hover:border-emerald-400/60 transition-all cursor-pointer flex items-center gap-1.5 shrink-0"
+              title={t('header.mergeCopyTitle')}
+              aria-label={t('header.mergeCopyTitle')}
+            >
+              <FolderSync className="w-3.5 h-3.5 text-emerald-400" />
+              <span className="hidden lg:inline">{t('header.mergeCopy')}</span>
             </button>
           )}
 
