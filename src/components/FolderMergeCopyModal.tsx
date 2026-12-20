@@ -76,6 +76,8 @@ export const FolderMergeCopyModal: React.FC<FolderMergeCopyModalProps> = ({
   const abortControllerRef = useRef<AbortController | null>(null);
   const logsBufferRef = useRef<MergeLogEntry[]>([]);
   const logFlushTimerRef = useRef<number | null>(null);
+  const logListRef = useRef<HTMLDivElement>(null);
+  const shouldAutoScrollRef = useRef<boolean>(true);
 
   const isPickerSupported =
     typeof window !== 'undefined' && typeof (window as any).showDirectoryPicker === 'function';
@@ -127,7 +129,25 @@ export const FolderMergeCopyModal: React.FC<FolderMergeCopyModalProps> = ({
     });
   }, [logs, logFilter]);
 
-  const visibleLogs = showAllLogs ? filteredLogs : filteredLogs.slice(0, MAX_VISIBLE_LOGS);
+  const visibleLogs = showAllLogs
+    ? filteredLogs
+    : filteredLogs.slice(-MAX_VISIBLE_LOGS);
+
+  const lastVisibleLogId = visibleLogs.length > 0 ? visibleLogs[visibleLogs.length - 1].id : 0;
+
+  useEffect(() => {
+    if (isRunning) {
+      shouldAutoScrollRef.current = true;
+    }
+  }, [isRunning]);
+
+  useEffect(() => {
+    if (!isRunning || !shouldAutoScrollRef.current) return;
+    const el = logListRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [isRunning, lastVisibleLogId, visibleLogs.length]);
 
   if (!isOpen) return null;
 
@@ -767,7 +787,15 @@ export const FolderMergeCopyModal: React.FC<FolderMergeCopyModalProps> = ({
                     </button>
                   </div>
 
-                  <div className="max-h-56 overflow-y-auto divide-y divide-white/5 font-mono text-[11px]">
+                  <div
+                    ref={logListRef}
+                    onScroll={(e) => {
+                      const el = e.currentTarget;
+                      shouldAutoScrollRef.current =
+                        el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+                    }}
+                    className="max-h-56 overflow-y-auto divide-y divide-white/5 font-mono text-[11px]"
+                  >
                     {visibleLogs.length === 0 ? (
                       <div className="p-4 text-center text-slate-400 font-sans text-xs">
                         {t('mergeCopy.noLogsForFilter')}
