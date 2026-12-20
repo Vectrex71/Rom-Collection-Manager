@@ -156,7 +156,15 @@ async function startServer() {
             /transport\.connect\(createHMRHandler\(handleMessage\)\);?/,
             "/* HMR WebSocket disabled */"
           )
-          .replace(/wsTransport\.send\(data\);?/, "/* HMR disabled */");
+          .replace(/wsTransport\.send\(data\);?/, "/* HMR disabled */")
+          .replace(
+            /throw new Error\("send was called before connect"\);?/,
+            "return;"
+          )
+          .replace(
+            /throw new Error\("invoke was called before connect"\);?/,
+            "return;"
+          );
         res.setHeader("Content-Type", "application/javascript; charset=utf-8");
         res.setHeader("Cache-Control", "no-store");
         res.send(patched);
