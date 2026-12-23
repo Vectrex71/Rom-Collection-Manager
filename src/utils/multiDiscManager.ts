@@ -1,4 +1,38 @@
 import { RomFile, MultiDiscSet, PlatformCode } from '../types';
+import {
+  getOrCreateDirCaseInsensitive,
+  resolveRelativeTargetFolder,
+  getParentFolderPath,
+  safeIsSameEntry,
+} from './fileSystem';
+import { normalizeDuplicateKey } from './romParser';
+
+/**
+ * Normalizes a game subfolder or .m3u base name so naming variants match identically:
+ * e.g. "Shockwave 2 - Beyond the Gate" === "Shockwave 2 Beyond the Gate"
+ *      "CreatureShock" === "Creature Shock"
+ *      "BrainDead 13 (USA)" === "Brain Dead 13"
+ *      "Wing Commander III - Heart of the Tiger (German)" === "Wing Commander 3 Heart of the Tiger"
+ */
+export function normalizeFolderMatchKey(name: string): string {
+  return normalizeDuplicateKey(name);
+}
+
+/**
+ * Returns the resolved subfolder name embedded in a MultiDiscSet (preserving existing
+ * folder names like "CreatureShock" or "BrainDead 13 (USA)"), falling back to sanitized title.
+ */
+export function extractSubfolderFromSet(set: MultiDiscSet): string {
+  const firstLine = (set.m3uSubfolderContent || '')
+    .split('\n')
+    .map((l) => l.trim())
+    .find(Boolean);
+  if (firstLine && firstLine.includes('/')) {
+    const folder = firstLine.slice(0, firstLine.lastIndexOf('/')).trim();
+    if (folder) return folder;
+  }
+  return sanitizeFolderName(set.gameTitle);
+}
 
 /**
  * Whitelist of platforms that actually use multi-disc / multi-floppy / multi-CD media.
@@ -44,12 +78,22 @@ export function detectMultiDiscSets(romFiles: RomFile[]): MultiDiscSet[] {
       continue;
     }
 
+    // Never bundle quarantined/deleted files or playlist/image/doc files into .m3u sets
+    const lowerPath = (rom.originalPath || '').replace(/\\/g, '/').toLowerCase();
+    if (
+      /(^|\/)(_duplicates|\(deleted\)|_junk)(\/|$)/.test(lowerPath) ||
+      /\.(m3u|png|jpe?g|webp|gif|bmp|svg|txt|nfo|diz|xml|json|pdf|srm|sav|state)$/i.test(rom.filename)
+    ) {
+      continue;
+    }
+
     // Only consider the recommended/active version of each disc (filter out bad dump duplicates of the same disc)
     if (rom.isDuplicate && rom.recommendedAction === 'delete') {
       continue;
     }
 
-    const key = `${rom.platform}___${rom.canonicalTitle.toLowerCase().trim()}`;
+    const titleKey = normalizeFolderMatchKey(rom.canonicalTitle) || rom.canonicalTitle.toLowerCase().trim();
+    const key = `${rom.platform}___${titleKey}`;
     const list = groups.get(key) || [];
     list.push(rom);
     groups.set(key, list);
@@ -103,8 +147,33 @@ export function detectMultiDiscSets(romFiles: RomFile[]): MultiDiscSet[] {
       .join('\n');
 
     // 2. Subfolder Structure (Discs in a dedicated subfolder, e.g. "GameTitle/GameTitle (Disc 1).chd")
-    // This allows RetroArch to hide individual disc files in the UI and show only ONE single clean entry!
-    const subfolderName = sanitizeFolderName(gameTitle);
+    // If discs already live inside a matching subfolder (even with spacing/region/hyphen variants),
+    // preserve its exact existing folder name!
+    let subfolderName = sanitizeFolderName(gameTitle);
+    const targetKey = normalizeFolderMatchKey(subfolderName);
+    if (targetKey) {
+      const leafCounts = new Map<string, number>();
+      for (const d of sortedDiscs) {
+        const parent = getParentFolderPath(d.originalPath);
+        const parts = parent.split('/').filter(Boolean);
+        const leaf = parts.length > 0 ? parts[parts.length - 1] : '';
+        if (leaf && normalizeFolderMatchKey(leaf) === targetKey) {
+          leafCounts.set(leaf, (leafCounts.get(leaf) || 0) + 1);
+        }
+      }
+      let bestLeaf = '';
+      let bestCount = 0;
+      for (const [leaf, count] of leafCounts.entries()) {
+        if (count > bestCount) {
+          bestLeaf = leaf;
+          bestCount = count;
+        }
+      }
+      if (bestLeaf) {
+        subfolderName = bestLeaf;
+      }
+    }
+
     const m3uSubfolderContent = sortedDiscs
       .map((d) => `${subfolderName}/${d.cleanFilename || d.filename}`)
       .join('\n');
@@ -124,6 +193,49 @@ export function detectMultiDiscSets(romFiles: RomFile[]): MultiDiscSet[] {
 
   // Sort multi-disc sets alphabetically by game title
   return multiSets.sort((a, b) => a.gameTitle.localeCompare(b.gameTitle));
+}
+
+/**
+ * Returns only multi-disc sets that still need an .m3u playlist created
+ * (or discs moved into the expected subfolder when useSubfolders is true).
+ */
+export function filterPendingMultiDiscSets(
+  sets: MultiDiscSet[],
+  allRoms: RomFile[],
+  useSubfolders: boolean = true,
+  completedM3uKeys?: ReadonlySet<string>
+): MultiDiscSet[] {
+  const layoutTag = useSubfolders ? 'sub' : 'flat';
+  const existingM3uKeys = new Set<string>();
+
+  for (const r of allRoms) {
+    if (r.filename && r.filename.toLowerCase().endsWith('.m3u')) {
+      const base = r.filename.replace(/\.m3u$/i, '');
+      existingM3uKeys.add(`${r.platform}___${normalizeFolderMatchKey(base)}`);
+    }
+  }
+
+  return sets.filter((set) => {
+    const m3uBase = set.m3uFilename.replace(/\.m3u$/i, '');
+    const setKey = `${set.platform}___${normalizeFolderMatchKey(m3uBase)}`;
+    if (completedM3uKeys?.has(`${layoutTag}___${setKey}`)) return false;
+
+    const hasM3u = existingM3uKeys.has(setKey);
+    if (!hasM3u) return true;
+
+    if (!useSubfolders) {
+      return false;
+    }
+
+    const expectedSubKey = normalizeFolderMatchKey(extractSubfolderFromSet(set));
+    const allInSubfolder = set.discs.every((d) => {
+      const parent = getParentFolderPath(d.originalPath);
+      const parts = parent.split('/').filter(Boolean);
+      const leaf = parts.length > 0 ? parts[parts.length - 1] : '';
+      return Boolean(leaf) && normalizeFolderMatchKey(leaf) === expectedSubKey;
+    });
+    return !allInSubfolder;
+  });
 }
 
 /**
@@ -192,7 +304,7 @@ export function generateStandaloneMultiDiscBat(
   for (let idx = 0; idx < multiDiscSets.length; idx++) {
     const set = multiDiscSets[idx];
     const folder = set.targetFolder;
-    const sub = sanitizeFolderName(set.gameTitle);
+    const sub = extractSubfolderFromSet(set);
 
     lines.push(`echo [${idx + 1}/${multiDiscSets.length}] Verarbeite: ${set.gameTitle} (${set.totalDiscs} Disks)...`);
 
@@ -286,7 +398,7 @@ export function generateStandaloneMultiDiscPowerShell(
   for (let idx = 0; idx < multiDiscSets.length; idx++) {
     const set = multiDiscSets[idx];
     const folder = set.targetFolder;
-    const sub = sanitizeFolderName(set.gameTitle);
+    const sub = extractSubfolderFromSet(set);
 
     lines.push(`Write-Host "[$(${idx + 1})/${multiDiscSets.length}] Verarbeite: ${set.gameTitle}..." -ForegroundColor Yellow`);
 
@@ -358,7 +470,7 @@ export function generateStandaloneMultiDiscBash(
   for (let idx = 0; idx < multiDiscSets.length; idx++) {
     const set = multiDiscSets[idx];
     const folder = set.targetFolder;
-    const sub = sanitizeFolderName(set.gameTitle);
+    const sub = extractSubfolderFromSet(set);
 
     lines.push(`echo "[$(${idx + 1})/${multiDiscSets.length}] Verarbeite: ${set.gameTitle}..."`);
 
@@ -411,8 +523,108 @@ export function generateStandaloneMultiDiscBash(
 }
 
 /**
+ * Helper: resolves whether a direct child folder already exists matching the game set.
+ * Completely resilient to virtual/cloud File System Access API quirks where isSameEntry may throw.
+ */
+async function resolveExistingGameSubfolder(
+  platDirHandle: any,
+  desiredSubfolderName: string,
+  desiredMatchKey: string,
+  discs: RomFile[]
+): Promise<{ name: string; handle: any } | null> {
+  if (!platDirHandle || typeof platDirHandle.entries !== 'function') {
+    return null;
+  }
+
+  // 1. Enumerate child directories safely (isolated from any isSameEntry calls!)
+  const childDirs: Array<{ name: string; handle: any }> = [];
+  try {
+    for await (const [entryName, handle] of platDirHandle.entries()) {
+      if (handle && handle.kind === 'directory') {
+        childDirs.push({ name: entryName, handle });
+      }
+    }
+  } catch {
+    return null;
+  }
+
+  if (childDirs.length === 0) return null;
+
+  const lowerDesired = desiredSubfolderName.toLowerCase();
+  const candidates = childDirs.filter((d) => {
+    if (d.name.toLowerCase() === lowerDesired) return true;
+    if (desiredMatchKey && normalizeFolderMatchKey(d.name) === desiredMatchKey) return true;
+    return false;
+  });
+
+  if (candidates.length === 0) return null;
+
+  // Pass A: Handle identity — a disc is physically inside this matching candidate directory
+  for (const dir of candidates) {
+    for (const disc of discs) {
+      if (disc.parentDirHandle && (await safeIsSameEntry(dir.handle, disc.parentDirHandle))) {
+        return dir;
+      }
+    }
+  }
+
+  // Pass B: Path leaf match — works even when isSameEntry throws or returns false on cloud drives
+  const discParentLeaves = new Set(
+    discs
+      .map((d) => {
+        const parent = getParentFolderPath(d.originalPath);
+        const parts = parent.split('/').filter(Boolean);
+        return parts.length > 0 ? parts[parts.length - 1].toLowerCase() : '';
+      })
+      .filter(Boolean)
+  );
+  if (discParentLeaves.size > 0) {
+    const pathMatch = candidates.find((d) => discParentLeaves.has(d.name.toLowerCase()));
+    if (pathMatch) {
+      return pathMatch;
+    }
+  }
+
+  // Pass C: If multiple matching folders exist on disk (e.g. "BrainDead 13" AND "BrainDead 13 (USA)"),
+  // prefer the folder that already contains files (avoids picking an empty duplicate!).
+  if (candidates.length > 1) {
+    let bestDir: { name: string; handle: any } | null = null;
+    let bestScore = -1;
+
+    for (const dir of candidates) {
+      let fileCount = 0;
+      if (typeof dir.handle.entries === 'function') {
+        try {
+          for await (const [, entryHandle] of dir.handle.entries()) {
+            if (entryHandle && entryHandle.kind === 'file') {
+              fileCount++;
+            }
+          }
+        } catch {
+          // ignore per-dir enumeration failure
+        }
+      }
+      const isExactName = dir.name.toLowerCase() === lowerDesired ? 1 : 0;
+      // File count dominates; exact name breaks ties
+      const score = fileCount * 10 + isExactName;
+      if (score > bestScore) {
+        bestScore = score;
+        bestDir = dir;
+      }
+    }
+
+    if (bestDir) return bestDir;
+  }
+
+  // Pass D: Single matching candidate (exact case-insensitive or normalized match)
+  const exact = candidates.find((d) => d.name.toLowerCase() === lowerDesired);
+  return exact || candidates[0];
+}
+
+/**
  * Writes an M3U playlist file directly into the local directory via FileSystemAccessAPI,
- * creates the game subfolder, and moves all related discs into it.
+ * reusing existing matching game subfolders (ignoring spacing, hyphens, region tags, case),
+ * preventing nested self-named folders (e.g. Game/Game/), and safely moving/renaming discs.
  */
 export async function createM3UDirect(
   set: MultiDiscSet,
@@ -424,85 +636,282 @@ export async function createM3UDirect(
   }
 
   try {
+    const desiredSubfolderName = sanitizeFolderName(set.gameTitle);
+    const desiredMatchKey = normalizeFolderMatchKey(desiredSubfolderName);
+
+    // EARLY NESTING GUARD: If the user opened the game folder itself as rootDirectoryHandle
+    // (e.g. rootDirectoryHandle.name === "BrainDead 13"), NEVER create "BrainDead 13/3do/"
+    // or "BrainDead 13/BrainDead 13/" — write the .m3u flat right inside it!
+    if (
+      desiredMatchKey &&
+      rootDirectoryHandle?.name &&
+      normalizeFolderMatchKey(rootDirectoryHandle.name) === desiredMatchKey
+    ) {
+      const flatNames = set.discs.map((d) => d.cleanFilename || d.filename);
+      const m3uFileHandle = await rootDirectoryHandle.getFileHandle(set.m3uFilename, { create: true });
+      const writable = await m3uFileHandle.createWritable();
+      await writable.write(flatNames.join('\n'));
+      await writable.close();
+      return { success: true, updatedDiscs: [...set.discs] };
+    }
+
+    // 1. Resolve platform directory WITHOUT nesting (e.g. 3DO/3do/) or duplicating case variants
+    const relativeTarget = resolveRelativeTargetFolder(set.targetFolder, rootDirectoryHandle?.name);
     let platDirHandle = rootDirectoryHandle;
-    if (set.targetFolder && rootDirectoryHandle.name !== set.targetFolder) {
-      const parts = set.targetFolder.split('/').filter(Boolean);
+    const actualPlatParts: string[] = [];
+    const handleChain: any[] = [rootDirectoryHandle];
+
+    if (relativeTarget) {
+      const parts = relativeTarget.split('/').filter(Boolean);
       for (const part of parts) {
-        if (platDirHandle.name !== part) {
-          platDirHandle = await platDirHandle.getDirectoryHandle(part, { create: true });
-        }
+        const resolved = await getOrCreateDirCaseInsensitive(platDirHandle, part);
+        platDirHandle = resolved.handle;
+        actualPlatParts.push(resolved.name);
+        handleChain.push(resolved.handle);
       }
     }
 
-    const subfolderName = sanitizeFolderName(set.gameTitle);
+    // NESTING GUARD: Never create "Game/Game/"!
+    // If the resolved platDirHandle itself already matches the game's title:
+    // - If it was nested inside a parent platform handle in our chain, step back to the parent and reuse this folder!
+    // - If rootDirectoryHandle itself IS the game folder, fall back to flat mode so no nested subfolder is created.
+    let preResolvedGameSubfolder: { name: string; handle: any } | null = null;
+    let effectiveUseSubfolder = useSubfolder;
+
+    if (
+      effectiveUseSubfolder &&
+      desiredMatchKey &&
+      platDirHandle?.name &&
+      normalizeFolderMatchKey(platDirHandle.name) === desiredMatchKey
+    ) {
+      if (actualPlatParts.length > 0 && handleChain.length >= 2) {
+        preResolvedGameSubfolder = {
+          name: actualPlatParts[actualPlatParts.length - 1],
+          handle: platDirHandle,
+        };
+        actualPlatParts.pop();
+        handleChain.pop();
+        platDirHandle = handleChain[handleChain.length - 1];
+      } else {
+        // User opened the game folder itself as root — write .m3u flat inside it
+        effectiveUseSubfolder = false;
+      }
+    }
+
+    const actualPlatFolder = actualPlatParts.join('/');
+    // Ensure updated discs always store the platform-level targetFolder (never a nested game subfolder!)
+    let baseTargetFolder = actualPlatFolder;
+    if (!baseTargetFolder) {
+      const targetParts = (set.targetFolder || '').replace(/\\/g, '/').split('/').filter(Boolean);
+      if (
+        preResolvedGameSubfolder &&
+        targetParts.length > 1 &&
+        normalizeFolderMatchKey(targetParts[targetParts.length - 1]) === desiredMatchKey
+      ) {
+        targetParts.pop();
+        baseTargetFolder = targetParts.join('/');
+      } else if (
+        desiredMatchKey &&
+        normalizeFolderMatchKey(platDirHandle?.name || '') === desiredMatchKey
+      ) {
+        baseTargetFolder = set.targetFolder;
+      } else {
+        baseTargetFolder =
+          resolveRelativeTargetFolder(set.targetFolder, rootDirectoryHandle?.name) || set.targetFolder;
+      }
+    }
+
     const updatedDiscs: RomFile[] = [];
 
-    if (useSubfolder) {
-      // 1. Create dedicated subfolder for the game discs
-      const gameSubfolderHandle = await platDirHandle.getDirectoryHandle(subfolderName, { create: true });
+    if (effectiveUseSubfolder) {
+      // 2. Reuse an existing matching game subfolder before ever creating a new one!
+      let actualSubfolderName = desiredSubfolderName;
+      let gameSubfolderHandle: any = null;
 
-      // 2. Move discs into dedicated subfolder
+      if (preResolvedGameSubfolder) {
+        actualSubfolderName = preResolvedGameSubfolder.name;
+        gameSubfolderHandle = preResolvedGameSubfolder.handle;
+      } else {
+        const existing = await resolveExistingGameSubfolder(
+          platDirHandle,
+          desiredSubfolderName,
+          desiredMatchKey,
+          set.discs
+        );
+        if (existing) {
+          actualSubfolderName = existing.name;
+          gameSubfolderHandle = existing.handle;
+        }
+      }
+
+      if (!gameSubfolderHandle) {
+        const created = await getOrCreateDirCaseInsensitive(platDirHandle, desiredSubfolderName);
+        actualSubfolderName = created.name;
+        gameSubfolderHandle = created.handle;
+      }
+
+      const actualSubfolderRelPath = actualPlatFolder
+        ? `${actualPlatFolder}/${actualSubfolderName}`
+        : actualSubfolderName;
+      const normalizedSubfolderRelPath = actualSubfolderRelPath.toLowerCase();
+
+      // 3. Move discs into the resolved subfolder (skip if already in place!)
+      const finalDiscNames: string[] = [];
       for (const disc of set.discs) {
-        const targetName = disc.cleanFilename || disc.filename;
-        let moved = false;
+        const desiredDiscName = disc.cleanFilename || disc.filename;
+        let finalDiscName = desiredDiscName;
+        let nextFileHandle = disc.fileHandle;
+        let nextParentHandle = disc.parentDirHandle;
 
-        if (disc.fileHandle) {
-          if (typeof disc.fileHandle.move === 'function') {
-            try {
-              await disc.fileHandle.move(gameSubfolderHandle, targetName);
-              moved = true;
-            } catch (err) {
-              console.warn('fileHandle.move fallback to copy/delete', err);
+        const discParentRel = resolveRelativeTargetFolder(
+          getParentFolderPath(disc.originalPath),
+          rootDirectoryHandle?.name
+        ).toLowerCase();
+
+        const alreadyInTargetSubfolder =
+          (await safeIsSameEntry(disc.parentDirHandle, gameSubfolderHandle)) ||
+          (Boolean(discParentRel) && discParentRel === normalizedSubfolderRelPath);
+
+        if (alreadyInTargetSubfolder) {
+          if (disc.filename !== desiredDiscName && disc.fileHandle) {
+            let renamed = false;
+            if (typeof disc.fileHandle.move === 'function') {
+              try {
+                await disc.fileHandle.move(desiredDiscName);
+                try {
+                  nextFileHandle = await gameSubfolderHandle.getFileHandle(desiredDiscName);
+                } catch {
+                  nextFileHandle = disc.fileHandle;
+                }
+                renamed = true;
+              } catch (err) {
+                console.warn('In-place disc move failed, trying copy fallback:', err);
+              }
             }
+            if (!renamed) {
+              const file = await disc.fileHandle.getFile();
+              const newFileHandle = await gameSubfolderHandle.getFileHandle(desiredDiscName, { create: true });
+              const writable = await newFileHandle.createWritable();
+              await writable.write(await file.arrayBuffer());
+              await writable.close();
+              if (
+                disc.filename.toLowerCase() !== desiredDiscName.toLowerCase() &&
+                !(await safeIsSameEntry(disc.fileHandle, newFileHandle))
+              ) {
+                await gameSubfolderHandle.removeEntry(disc.filename);
+              }
+              nextFileHandle = newFileHandle;
+            }
+          } else {
+            finalDiscName = disc.filename;
+          }
+          nextParentHandle = gameSubfolderHandle;
+        } else if (disc.fileHandle) {
+          // Check if target file already exists inside subfolder before moving/copying
+          let skipTransfer = false;
+          try {
+            const existingTargetHandle = await gameSubfolderHandle.getFileHandle(desiredDiscName, { create: false });
+            if (await safeIsSameEntry(existingTargetHandle, disc.fileHandle)) {
+              skipTransfer = true;
+              nextFileHandle = existingTargetHandle;
+              nextParentHandle = gameSubfolderHandle;
+            } else {
+              const existingFile = await existingTargetHandle.getFile();
+              if (disc.size > 0 && existingFile.size === disc.size) {
+                skipTransfer = true;
+                nextFileHandle = existingTargetHandle;
+                nextParentHandle = gameSubfolderHandle;
+              }
+            }
+          } catch {
+            // Target file does not exist yet — proceed with move
           }
 
-          if (!moved) {
-            try {
+          if (!skipTransfer) {
+            let moved = false;
+            if (typeof disc.fileHandle.move === 'function') {
+              try {
+                await disc.fileHandle.move(gameSubfolderHandle, desiredDiscName);
+                try {
+                  nextFileHandle = await gameSubfolderHandle.getFileHandle(desiredDiscName);
+                } catch {
+                  nextFileHandle = disc.fileHandle;
+                }
+                nextParentHandle = gameSubfolderHandle;
+                moved = true;
+              } catch (err) {
+                console.warn('fileHandle.move fallback to copy/delete', err);
+              }
+            }
+
+            if (!moved) {
               const file = await disc.fileHandle.getFile();
-              const newFileHandle = await gameSubfolderHandle.getFileHandle(targetName, { create: true });
+              const newFileHandle = await gameSubfolderHandle.getFileHandle(desiredDiscName, { create: true });
               const writable = await newFileHandle.createWritable();
               await writable.write(await file.arrayBuffer());
               await writable.close();
 
-              if (disc.parentDirHandle) {
-                try {
-                  await disc.parentDirHandle.removeEntry(disc.filename);
-                } catch (delErr) {
-                  console.warn('Could not remove source file after copy', delErr);
-                }
+              if (disc.parentDirHandle && !(await safeIsSameEntry(disc.fileHandle, newFileHandle))) {
+                await disc.parentDirHandle.removeEntry(disc.filename);
               }
-              disc.fileHandle = newFileHandle;
-              disc.parentDirHandle = gameSubfolderHandle;
-              moved = true;
-            } catch (copyErr) {
-              console.error('Error during copy to subfolder', copyErr);
+              nextFileHandle = newFileHandle;
+              nextParentHandle = gameSubfolderHandle;
             }
           }
         }
 
-        const newOriginalPath = `${set.targetFolder}/${subfolderName}/${targetName}`;
+        finalDiscNames.push(finalDiscName);
+        const newOriginalPath = `${actualSubfolderRelPath}/${finalDiscName}`;
+
         updatedDiscs.push({
           ...disc,
-          filename: targetName,
-          cleanFilename: targetName,
+          filename: finalDiscName,
+          cleanFilename: finalDiscName,
+          isCleanNamed: true,
           originalPath: newOriginalPath,
-          targetFolder: `${set.targetFolder}/${subfolderName}`,
+          // Keep targetFolder at the platform level — NEVER append the game subfolder!
+          targetFolder: baseTargetFolder,
+          fileHandle: nextFileHandle,
+          parentDirHandle: nextParentHandle,
         });
       }
 
-      // 3. Write M3U file in the platform folder pointing into the subfolder
-      const m3uFileHandle = await platDirHandle.getFileHandle(set.m3uFilename, { create: true });
+      // 4. Write M3U file in the platform folder pointing to the ACTUAL reused subfolder name
+      const actualM3uContent = finalDiscNames
+        .map((name) => `${actualSubfolderName}/${name}`)
+        .join('\n');
+
+      let m3uFilenameToWrite = set.m3uFilename;
+      if (desiredMatchKey && typeof platDirHandle.entries === 'function') {
+        try {
+          for await (const [entryName, handle] of platDirHandle.entries()) {
+            if (
+              handle.kind === 'file' &&
+              /\.m3u$/i.test(entryName) &&
+              normalizeFolderMatchKey(entryName) === desiredMatchKey
+            ) {
+              m3uFilenameToWrite = entryName;
+              break;
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      const m3uFileHandle = await platDirHandle.getFileHandle(m3uFilenameToWrite, { create: true });
       const writable = await m3uFileHandle.createWritable();
-      await writable.write(set.m3uSubfolderContent);
+      await writable.write(actualM3uContent);
       await writable.close();
     } else {
-      // Flat structure
+      // Flat structure (either user disabled subfolders or opened the game folder directly as root)
       for (const disc of set.discs) {
         updatedDiscs.push(disc);
       }
+      const flatContent = set.discs.map((d) => d.cleanFilename || d.filename).join('\n');
       const m3uFileHandle = await platDirHandle.getFileHandle(set.m3uFilename, { create: true });
       const writable = await m3uFileHandle.createWritable();
-      await writable.write(set.m3uContent);
+      await writable.write(flatContent);
       await writable.close();
     }
 

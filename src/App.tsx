@@ -22,6 +22,11 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { CoverSyncModal } from './components/CoverSyncModal';
 import { DonateModal } from './components/DonateModal';
 import { AppStatusModals } from './components/AppStatusModals';
+import {
+  CollectionWorkflowModal,
+  CollectionWorkflowMode,
+} from './components/CollectionWorkflowModal';
+import { AutopilotModal } from './components/AutopilotModal';
 
 const Cover3dStudioView = lazy(() =>
   import('./components/Cover3dStudioView').then((m) => ({ default: m.Cover3dStudioView }))
@@ -32,7 +37,13 @@ const BiosStudioView = lazy(() =>
 const FolderMergeCopyModal = lazy(() =>
   import('./components/FolderMergeCopyModal').then((m) => ({ default: m.FolderMergeCopyModal }))
 );
-import { analyzeCoverSync, renameCoverFileDirect } from './utils/coverSyncManager';
+import {
+  analyzeCoverSync,
+  renameCoverFileDirect,
+  scanCoverDirectoryHandle,
+  scanCoverFileList,
+  DiscoveredCoverFile,
+} from './utils/coverSyncManager';
 import {
   RomFile,
   ScanFilters,
@@ -52,13 +63,23 @@ import {
   deleteRomDirect,
   moveOrRenameRomDirect,
   renameRomInPlaceDirect,
+  isPathInTargetFolder,
+  getParentFolderPath,
+  resolveRelativeTargetFolder,
   ScanProgress,
 } from './utils/fileSystem';
 import { PLATFORMS, getPlatformMetadata } from './data/platformsData';
+import { isNonRomDescriptorOrAsset } from './utils/romParser';
 import { TOP_200_ROMS } from './data/topRomsData';
-import { generatePowerShellScript } from './utils/scriptGenerator';
+import {
+  generatePowerShellScript,
+  generateBatchScript,
+  generateBashScript,
+} from './utils/scriptGenerator';
 import {
   detectMultiDiscSets,
+  filterPendingMultiDiscSets,
+  normalizeFolderMatchKey,
   createM3UDirect,
   generateStandaloneMultiDiscBat,
   downloadScriptFile,
@@ -167,8 +188,36 @@ export default function App() {
   const [isCoverSyncModalOpen, setIsCoverSyncModalOpen] = useState(false);
   const [isDonateModalOpen, setIsDonateModalOpen] = useState(false);
   const [isMergeCopyModalOpen, setIsMergeCopyModalOpen] = useState(false);
+  const [isAutopilotModalOpen, setIsAutopilotModalOpen] = useState(false);
+  const [isWorkflowModalOpen, setIsWorkflowModalOpen] = useState(false);
 
-  // Cover synchronization analysis
+  // Separate optional Cover directory state (shared by both Manual & Autopilot workflows)
+  const [coverDirHandle, setCoverDirHandle] = useState<any | null>(null);
+  const [coverFolderName, setCoverFolderName] = useState<string | null>(null);
+  const [coverFiles, setCoverFiles] = useState<DiscoveredCoverFile[]>([]);
+  const [isScanningCovers, setIsScanningCovers] = useState<boolean>(false);
+  const [completedM3uKeys, setCompletedM3uKeys] = useState<Set<string>>(() => new Set());
+
+  useEffect(() => {
+    setCompletedM3uKeys(new Set());
+  }, [folderName]);
+
+  // Detect multi-disc games (discs, disks, CDs, parts) — computed before cover sync so covers map 1:1 to .m3u bases
+  const multiDiscSets = useMemo(() => {
+    return detectMultiDiscSets(roms);
+  }, [roms]);
+
+  // Only sets that still need an .m3u playlist or subfolder organization
+  const pendingMultiDiscSets = useMemo(() => {
+    return filterPendingMultiDiscSets(multiDiscSets, roms, true, completedM3uKeys);
+  }, [multiDiscSets, roms, completedM3uKeys]);
+
+  // Unique platforms actually present in the loaded collection (keeps FilterBar clean)
+  const availablePlatforms = useMemo(() => {
+    return Array.from(new Set(roms.map((r) => r.platform)));
+  }, [roms]);
+
+  // Cover synchronization analysis (uses dedicated cover folder when selected, and maps multi-disc sets to .m3u base names)
   const coverSyncData = useMemo(() => {
     if (roms.length === 0) {
       return {
@@ -176,8 +225,12 @@ export default function App() {
         summary: { totalRoms: 0, totalCovers: 0, syncedCount: 0, needsRenameCount: 0, missingCount: 0, orphanCount: 0 },
       };
     }
-    return analyzeCoverSync(roms);
-  }, [roms]);
+    return analyzeCoverSync(
+      roms,
+      coverFiles.length > 0 ? coverFiles : undefined,
+      multiDiscSets
+    );
+  }, [roms, coverFiles, multiDiscSets]);
   const coverSyncSummary = coverSyncData.summary;
   const coverSyncItems = coverSyncData.items;
 
@@ -211,11 +264,6 @@ export default function App() {
     return extractDuplicateGroups(roms, regionPref, language);
   }, [roms, regionPref, language]);
 
-  // Detect multi-disc games (discs, disks, CDs, parts)
-  const multiDiscSets = useMemo(() => {
-    return detectMultiDiscSets(roms);
-  }, [roms]);
-
   // Detect side-files (.nfo, .txt, .url, orphaned .cue, caches)
   const sideFiles = useMemo(() => {
     return detectSideFiles(roms);
@@ -232,7 +280,10 @@ export default function App() {
     const top200 = roms.filter((r) => r.isTop200).length;
     const missingTop200 = 200 - top200;
     const unorganized = roms.filter(
-      (r) => !r.isJunk && (!r.originalPath.startsWith(`${r.targetFolder}/`) || !r.isCleanNamed)
+      (r) =>
+        !r.isJunk &&
+        !isNonRomDescriptorOrAsset(r.filename) &&
+        (!isPathInTargetFolder(r.originalPath, r.targetFolder, folderName) || !r.isCleanNamed)
     ).length;
     const multidisc = multiDiscSets.length;
     const sidefileCount = sideFiles.length;
@@ -257,7 +308,7 @@ export default function App() {
       sidefileCount,
       translationsAndHacks,
     };
-  }, [roms, duplicateGroups, multiDiscSets, sideFiles]);
+  }, [roms, duplicateGroups, multiDiscSets, sideFiles, folderName]);
 
   // Filtered ROMs according to current filters
   const filteredRoms = useMemo(() => {
@@ -293,7 +344,9 @@ export default function App() {
       }
       if (
         filters.viewMode === 'unorganized' &&
-        (rom.isJunk || ((!rom.targetFolder || rom.originalPath.startsWith(`${rom.targetFolder}/`)) && rom.isCleanNamed))
+        (rom.isJunk ||
+          isNonRomDescriptorOrAsset(rom.filename) ||
+          (isPathInTargetFolder(rom.originalPath, rom.targetFolder, folderName) && rom.isCleanNamed))
       ) {
         return false;
       }
@@ -328,21 +381,28 @@ export default function App() {
 
       return true;
     });
-  }, [roms, filters]);
+  }, [roms, filters, folderName]);
 
   // Sync organize plan actions whenever roms update
   useEffect(() => {
     const actions: OrganizeActionItem[] = [];
     for (const rom of roms) {
-      if (rom.isJunk) continue; // Skip junk files from normal ROM organization
-      // If targetFolder is empty, file remains in root folder, so needsMove is false
-      const needsMove = Boolean(rom.targetFolder && !rom.originalPath.startsWith(`${rom.targetFolder}/`));
-      const needsRename = !rom.isCleanNamed;
+      if (rom.isJunk || isNonRomDescriptorOrAsset(rom.filename)) continue; // Skip junk and non-ROM assets
+      // Recognize case-insensitive folder match, nested game subfolders, and directly opened system folders
+      const needsMove = !isPathInTargetFolder(rom.originalPath, rom.targetFolder, folderName);
+      const needsRename = !rom.isCleanNamed && !rom.isArcadeRom;
 
       if (needsMove || needsRename) {
         let type: OrganizeActionItem['type'] = 'rename_and_move';
         if (needsMove && !needsRename) type = 'move_only';
         if (!needsMove && needsRename) type = 'rename_only';
+
+        const effectiveTargetFolder = needsMove
+          ? resolveRelativeTargetFolder(rom.targetFolder, folderName)
+          : getParentFolderPath(rom.originalPath);
+        const newPath = effectiveTargetFolder
+          ? `${effectiveTargetFolder}/${rom.cleanFilename}`
+          : rom.cleanFilename;
 
         const matchingCover = coverSyncItems.find(
           (c) => c.rom?.id === rom.id && (c.status === 'needs_rename' || c.status === 'fuzzy_matched')
@@ -352,8 +412,8 @@ export default function App() {
           id: `act_${rom.id}`,
           rom,
           currentPath: rom.originalPath,
-          newPath: rom.targetFolder ? `${rom.targetFolder}/${rom.cleanFilename}` : rom.cleanFilename,
-          targetFolder: rom.targetFolder,
+          newPath,
+          targetFolder: effectiveTargetFolder,
           cleanFilename: rom.cleanFilename,
           type,
           selected: true,
@@ -371,7 +431,7 @@ export default function App() {
       }
     }
     setOrganizeActions(actions);
-  }, [roms, coverSyncItems]);
+  }, [roms, coverSyncItems, folderName]);
 
   // Handler: Select OS Directory via File System Access API
   const handleSelectDirectory = async (preFilters: ScanFilters) => {
@@ -468,6 +528,186 @@ export default function App() {
     }
   };
 
+  // Workflow step 1: Pick ROM directory handle and report success/abort
+  const handlePickRomDirectoryForWorkflow = async (): Promise<boolean> => {
+    if (typeof (window as any).showDirectoryPicker !== 'function') {
+      throw new Error('NOT_SUPPORTED');
+    }
+
+    try {
+      setIsScanning(true);
+      const dirHandle = await (window as any).showDirectoryPicker({
+        mode: 'readwrite',
+      });
+
+      setDirectoryHandle(dirHandle);
+      setFolderName(dirHandle.name);
+
+      const scannedRoms = await scanDirectoryHandle(dirHandle, (progress) => {
+        setScanProgress(progress);
+      });
+
+      const analyzed = analyzeDuplicateGroups(scannedRoms, regionPref);
+      setRoms(analyzed);
+      showToast(
+        language === 'de'
+          ? `${scannedRoms.length} ROMs eingelesen.`
+          : `${scannedRoms.length} ROMs scanned.`,
+        'success'
+      );
+      return true;
+    } catch (err: any) {
+      if (err?.name === 'AbortError') {
+        return false;
+      }
+      if (err?.name === 'SecurityError' || String(err?.message || err).includes('Cross origin')) {
+        throw err;
+      }
+      console.error('Fehler beim Öffnen des ROM-Ordners:', err);
+      showToast(t('toast.folderAccessError', { error: err?.message || err }), 'warning');
+      return false;
+    } finally {
+      setIsScanning(false);
+      setScanProgress(null);
+    }
+  };
+
+  // Workflow step 1 fallback: Scan ROM FileList from <input webkitdirectory />
+  const handlePickRomFilesForWorkflow = async (files: FileList | File[]): Promise<boolean> => {
+    const fileList = Array.from(files).filter((f) => !f.name.startsWith('.'));
+    if (fileList.length === 0) return false;
+
+    try {
+      setIsScanning(true);
+      setDirectoryHandle(null);
+
+      let detectedName = language === 'de' ? 'Ausgewählte ROMs' : 'Selected ROMs';
+      const first = fileList[0];
+      const relPath = (first as any).webkitRelativePath;
+      if (relPath && relPath.includes('/')) {
+        detectedName = relPath.split('/')[0];
+      } else if (fileList.length === 1) {
+        detectedName = first.name;
+      } else {
+        detectedName = `${fileList.length} ROMs`;
+      }
+
+      setFolderName(detectedName);
+      const scannedRoms = await scanFileList(fileList, detectedName, (progress) => {
+        setScanProgress(progress);
+      });
+      const analyzed = analyzeDuplicateGroups(scannedRoms, regionPref);
+      setRoms(analyzed);
+      showToast(
+        language === 'de'
+          ? `${scannedRoms.length} ROMs eingelesen.`
+          : `${scannedRoms.length} ROMs scanned.`,
+        'success'
+      );
+      return true;
+    } catch (err: any) {
+      console.error('Fehler beim Scannen der Dateien:', err);
+      showToast(t('toast.scanError', { error: err?.message || err }), 'warning');
+      return false;
+    } finally {
+      setIsScanning(false);
+      setScanProgress(null);
+    }
+  };
+
+  // Workflow step 2 (also usable from Header bar & AutopilotModal): Pick dedicated Cover directory
+  const handlePickCoverDirectory = async (): Promise<boolean> => {
+    if (typeof (window as any).showDirectoryPicker !== 'function') {
+      throw new Error('NOT_SUPPORTED');
+    }
+
+    try {
+      setIsScanningCovers(true);
+      const dirHandle = await (window as any).showDirectoryPicker({
+        mode: 'readwrite',
+      });
+      const scanned = await scanCoverDirectoryHandle(dirHandle);
+      setCoverDirHandle(dirHandle);
+      setCoverFolderName(dirHandle.name);
+      setCoverFiles(scanned);
+      showToast(
+        language === 'de'
+          ? `Cover-Ordner „${dirHandle.name}“ geladen (${scanned.length} Bilder).`
+          : `Cover folder "${dirHandle.name}" loaded (${scanned.length} images).`,
+        'success'
+      );
+      return true;
+    } catch (err: any) {
+      if (err?.name === 'AbortError') {
+        return false;
+      }
+      if (err?.name === 'SecurityError' || String(err?.message || err).includes('Cross origin')) {
+        throw err;
+      }
+      console.error('Fehler beim Öffnen des Cover-Ordners:', err);
+      showToast(
+        language === 'de'
+          ? `Cover-Ordner konnte nicht geöffnet werden: ${err?.message || err}`
+          : `Could not open Cover folder: ${err?.message || err}`,
+        'warning'
+      );
+      return false;
+    } finally {
+      setIsScanningCovers(false);
+    }
+  };
+
+  // Cover directory fallback for browsers/iframes without File System Access API
+  const handlePickCoverFiles = async (files: FileList | File[]): Promise<boolean> => {
+    const scanned = scanCoverFileList(files);
+    if (scanned.length === 0) {
+      showToast(
+        language === 'de'
+          ? 'Keine unterstützten Cover-Bilder (.png/.jpg/.jpeg/.webp) gefunden.'
+          : 'No supported cover images (.png/.jpg/.jpeg/.webp) found.',
+        'warning'
+      );
+      return false;
+    }
+    const firstPath = scanned[0].path;
+    const detectedName = firstPath.includes('/') ? firstPath.split('/')[0] : 'Covers';
+    setCoverDirHandle(null);
+    setCoverFolderName(detectedName);
+    setCoverFiles(scanned);
+    showToast(
+      language === 'de'
+        ? `Cover-Ordner „${detectedName}“ geladen (${scanned.length} Bilder).`
+        : `Cover folder "${detectedName}" loaded (${scanned.length} images).`,
+      'success'
+    );
+    return true;
+  };
+
+  // Re-scan cover directory after renames so filenames & handles stay fresh
+  const handleRefreshCovers = async (): Promise<void> => {
+    if (!coverDirHandle) return;
+    try {
+      const scanned = await scanCoverDirectoryHandle(coverDirHandle);
+      setCoverFiles(scanned);
+    } catch (err) {
+      console.warn('Cover-Ordner konnte nicht aktualisiert werden:', err);
+    }
+  };
+
+  const handleClearCoverDirectory = () => {
+    setCoverDirHandle(null);
+    setCoverFolderName(null);
+    setCoverFiles([]);
+  };
+
+  const handleWorkflowComplete = (mode: CollectionWorkflowMode) => {
+    setIsWorkflowModalOpen(false);
+    setCurrentView('manager');
+    if (mode === 'autopilot') {
+      setIsAutopilotModalOpen(true);
+    }
+  };
+
   const handlePresetChange = (newPreset: HandheldPresetId) => {
     setCurrentPreset(newPreset);
     setRoms((prev) => applyHandheldPresetToRoms(prev, newPreset));
@@ -497,7 +737,7 @@ export default function App() {
         }
         return r;
       });
-      return analyzeDuplicateGroups(updated);
+      return analyzeDuplicateGroups(updated, regionPref);
     });
 
     showToast(t('toast.platformChanged', { platform: platMeta?.name || newPlatform }), 'success');
@@ -514,7 +754,7 @@ export default function App() {
         platform: newPlatform,
         targetFolder: newTargetFolder,
       }));
-      return analyzeDuplicateGroups(updated);
+      return analyzeDuplicateGroups(updated, regionPref);
     });
 
     showToast(
@@ -527,7 +767,7 @@ export default function App() {
 
   // Handler: 1-Click Fully-Automated Multi-Disc & M3U Organization ("Ooppsss, mach alles automatisch!")
   const handleAutoFixAllMultiDiscs = async () => {
-    if (multiDiscSets.length === 0) return;
+    if (pendingMultiDiscSets.length === 0) return;
 
     if (!directoryHandle) {
       setShowIframeAccessModal(true);
@@ -537,19 +777,36 @@ export default function App() {
     try {
       setIsAutoFixingMultiDisc(true);
       const allUpdatedDiscs: RomFile[] = [];
+      const errors: string[] = [];
+      const newlyCompletedKeys: string[] = [];
 
-      for (let i = 0; i < multiDiscSets.length; i++) {
-        const set = multiDiscSets[i];
+      for (let i = 0; i < pendingMultiDiscSets.length; i++) {
+        const set = pendingMultiDiscSets[i];
         setAutoFixProgress({
           current: i + 1,
-          total: multiDiscSets.length,
+          total: pendingMultiDiscSets.length,
           title: set.gameTitle,
         });
 
-        const res = await createM3UDirect(set, directoryHandle, true);
-        if (res && res.updatedDiscs) {
-          allUpdatedDiscs.push(...res.updatedDiscs);
+        try {
+          const res = await createM3UDirect(set, directoryHandle, true);
+          if (res && res.updatedDiscs) {
+            allUpdatedDiscs.push(...res.updatedDiscs);
+          }
+          const m3uBase = set.m3uFilename.replace(/\.m3u$/i, '');
+          newlyCompletedKeys.push(`sub___${set.platform}___${normalizeFolderMatchKey(m3uBase)}`);
+        } catch (err: any) {
+          console.error(`Fehler bei ${set.gameTitle}:`, err);
+          errors.push(`${set.gameTitle}: ${err?.message || err}`);
         }
+      }
+
+      if (newlyCompletedKeys.length > 0) {
+        setCompletedM3uKeys((prev) => {
+          const next = new Set(prev);
+          for (const k of newlyCompletedKeys) next.add(k);
+          return next;
+        });
       }
 
       if (allUpdatedDiscs.length > 0) {
@@ -557,16 +814,22 @@ export default function App() {
         setRoms((prev) => prev.map((r) => discMap.get(r.id) || r));
       }
 
-      setShowAutoFixSuccessModal(true);
-      showToast(
-        language === 'de'
-          ? `🎉 Vollautomatisch erledigt! Alle ${multiDiscSets.length} Multi-Disk Spiele wurden in Unterordner sortiert und M3U-Playlists erstellt!`
-          : `🎉 Completed automatically! All ${multiDiscSets.length} multi-disc games sorted into subfolders and M3U playlists created!`,
-        'success'
-      );
-    } catch (err: any) {
-      console.error('Fehler bei automatischer Multi-Disk Organisation:', err);
-      showToast(`${language === 'de' ? 'Fehler' : 'Error'}: ${err?.message || err}`, 'error');
+      if (errors.length === 0) {
+        setShowAutoFixSuccessModal(true);
+        showToast(
+          language === 'de'
+            ? `Vollautomatisch erledigt! Alle ${pendingMultiDiscSets.length} Multi-Disk Spiele wurden in Unterordner sortiert und M3U-Playlists erstellt!`
+            : `Completed automatically! All ${pendingMultiDiscSets.length} multi-disc games sorted into subfolders and M3U playlists created!`,
+          'success'
+        );
+      } else {
+        showToast(
+          language === 'de'
+            ? `${pendingMultiDiscSets.length - errors.length}/${pendingMultiDiscSets.length} Spiele erledigt (${errors.length} Fehler).`
+            : `${pendingMultiDiscSets.length - errors.length}/${pendingMultiDiscSets.length} games done (${errors.length} errors).`,
+          'warning'
+        );
+      }
     } finally {
       setIsAutoFixingMultiDisc(false);
       setAutoFixProgress(null);
@@ -593,6 +856,15 @@ export default function App() {
 
   // Handler: Rename ROM directly
   const handleRenameRom = (rom: RomFile) => {
+    if (rom.isArcadeRom) {
+      showToast(
+        language === 'de'
+          ? 'Arcade-/MAME-ROMs dürfen nicht umbenannt werden.'
+          : 'Arcade/MAME ROMs must keep their original filename.',
+        'info'
+      );
+      return;
+    }
     setConfirmDialog({
       isOpen: true,
       title: t('confirm.renameTitle'),
@@ -609,22 +881,22 @@ export default function App() {
           }
         }
         setRoms((prev) =>
-          prev.map((r) =>
-            r.id === rom.id
-              ? {
-                  ...r,
-                  filename: rom.cleanFilename,
-                  isCleanNamed: true,
-                  originalPath: r.originalPath.replace(r.filename, rom.cleanFilename),
-                  ...(movedHandles
-                    ? {
-                        fileHandle: movedHandles.fileHandle,
-                        parentDirHandle: movedHandles.parentDirHandle,
-                      }
-                    : {}),
-                }
-              : r
-          )
+          prev.map((r) => {
+            if (r.id !== rom.id) return r;
+            const parent = getParentFolderPath(r.originalPath);
+            return {
+              ...r,
+              filename: rom.cleanFilename,
+              isCleanNamed: true,
+              originalPath: parent ? `${parent}/${rom.cleanFilename}` : rom.cleanFilename,
+              ...(movedHandles
+                ? {
+                    fileHandle: movedHandles.fileHandle,
+                    parentDirHandle: movedHandles.parentDirHandle,
+                  }
+                : {}),
+            };
+          })
         );
         setConfirmDialog((c) => ({ ...c, isOpen: false }));
       },
@@ -640,25 +912,29 @@ export default function App() {
       confirmLabel: t('confirm.moveConfirm'),
       confirmVariant: 'primary',
       action: async () => {
-        let movedHandles: { fileHandle: any; parentDirHandle: any } | null = null;
+        const destFolder = isPathInTargetFolder(rom.originalPath, rom.targetFolder, folderName)
+          ? getParentFolderPath(rom.originalPath)
+          : resolveRelativeTargetFolder(rom.targetFolder, folderName);
+        let movedHandles: { fileHandle: any; parentDirHandle: any; actualFolder?: string } | null = null;
         if (directoryHandle) {
           try {
             movedHandles = await moveOrRenameRomDirect(
               rom,
               directoryHandle,
-              rom.targetFolder,
+              destFolder,
               rom.filename
             );
           } catch (err) {
             console.warn('Direktes Verschieben fehlgeschlagen:', err);
           }
         }
+        const finalFolder = movedHandles?.actualFolder ?? destFolder;
         setRoms((prev) =>
           prev.map((r) =>
             r.id === rom.id
               ? {
                   ...r,
-                  originalPath: `${rom.targetFolder}/${r.filename}`,
+                  originalPath: finalFolder ? `${finalFolder}/${r.filename}` : r.filename,
                   ...(movedHandles
                     ? {
                         fileHandle: movedHandles.fileHandle,
@@ -715,6 +991,7 @@ export default function App() {
       confirmVariant: 'primary',
       action: async () => {
         const updatedHandles = new Map<string, { fileHandle: any; parentDirHandle: any }>();
+        const movedIds = new Set<string>();
         const rollbackItems: RollbackActionItem[] = [];
 
         if (directoryHandle) {
@@ -729,6 +1006,7 @@ export default function App() {
               if (moved) {
                 updatedHandles.set(dup.id, moved);
               }
+              movedIds.add(dup.id);
               rollbackItems.push({
                 romId: dup.id,
                 previousPath: dup.originalPath,
@@ -741,6 +1019,8 @@ export default function App() {
               console.warn(err);
             }
           }
+        } else {
+          for (const dup of duplicatesToMove) movedIds.add(dup.id);
         }
 
         if (directoryHandle && rollbackItems.length > 0) {
@@ -758,26 +1038,39 @@ export default function App() {
         }
 
         setRoms((prev) =>
-          prev.map((r) => {
-            if (r.isDuplicate && r.recommendedAction === 'delete') {
-              const moved = updatedHandles.get(r.id);
-              return {
-                ...r,
-                originalPath: `_Duplicates/${r.filename}`,
-                targetFolder: '_Duplicates',
-                ...(moved
-                  ? {
-                      fileHandle: moved.fileHandle,
-                      parentDirHandle: moved.parentDirHandle,
-                    }
-                  : {}),
-              };
-            }
-            return r;
-          })
+          analyzeDuplicateGroups(
+            prev.map((r) => {
+              if (movedIds.has(r.id)) {
+                const moved = updatedHandles.get(r.id);
+                return {
+                  ...r,
+                  originalPath: `_Duplicates/${r.filename}`,
+                  targetFolder: '_Duplicates',
+                  ...(moved
+                    ? {
+                        fileHandle: moved.fileHandle,
+                        parentDirHandle: moved.parentDirHandle,
+                      }
+                    : {}),
+                };
+              }
+              return r;
+            }),
+            regionPref
+          )
         );
         setConfirmDialog((c) => ({ ...c, isOpen: false }));
-        showToast(t('toast.duplicatesMoved', { count: duplicatesToMove.length }), 'success');
+        const failedCount = duplicatesToMove.length - movedIds.size;
+        if (failedCount > 0) {
+          showToast(
+            language === 'de'
+              ? `${movedIds.size} verschoben, ${failedCount} fehlgeschlagen.`
+              : `${movedIds.size} moved, ${failedCount} failed.`,
+            'warning'
+          );
+        } else {
+          showToast(t('toast.duplicatesMoved', { count: movedIds.size }), 'success');
+        }
       },
     });
   };
@@ -800,20 +1093,37 @@ export default function App() {
       confirmLabel: t('confirm.deleteDuplicatesConfirm', { count: filesToDelete.length }),
       confirmVariant: 'danger',
       action: async () => {
+        const deletedIds = new Set<string>();
         if (directoryHandle) {
           for (const item of filesToDelete) {
             try {
               await deleteRomDirect(item);
+              deletedIds.add(item.id);
             } catch (err) {
               console.warn(err);
             }
           }
+        } else {
+          for (const item of filesToDelete) deletedIds.add(item.id);
         }
         setRoms((prev) =>
-          prev.filter((r) => !((r.isDuplicate && r.recommendedAction === 'delete') || r.isJunk))
+          analyzeDuplicateGroups(
+            prev.filter((r) => !deletedIds.has(r.id)),
+            regionPref
+          )
         );
         setConfirmDialog((c) => ({ ...c, isOpen: false }));
-        showToast(t('toast.duplicatesAndJunkDeleted', { count: filesToDelete.length }), 'success');
+        const failedCount = filesToDelete.length - deletedIds.size;
+        if (failedCount > 0) {
+          showToast(
+            language === 'de'
+              ? `${deletedIds.size} gelöscht, ${failedCount} konnten nicht gelöscht werden.`
+              : `${deletedIds.size} deleted, ${failedCount} could not be deleted.`,
+            'warning'
+          );
+        } else {
+          showToast(t('toast.duplicatesAndJunkDeleted', { count: deletedIds.size }), 'success');
+        }
       },
     });
   };
@@ -833,18 +1143,32 @@ export default function App() {
       confirmLabel: t('confirm.deleteJunkConfirm', { count: junkFiles.length }),
       confirmVariant: 'danger',
       action: async () => {
+        const deletedIds = new Set<string>();
         if (directoryHandle) {
           for (const item of junkFiles) {
             try {
               await deleteRomDirect(item);
+              deletedIds.add(item.id);
             } catch (err) {
               console.warn(err);
             }
           }
+        } else {
+          for (const item of junkFiles) deletedIds.add(item.id);
         }
-        setRoms((prev) => prev.filter((r) => !r.isJunk));
+        setRoms((prev) => prev.filter((r) => !deletedIds.has(r.id)));
         setConfirmDialog((c) => ({ ...c, isOpen: false }));
-        showToast(t('toast.junkFilesDeleted', { count: junkFiles.length }), 'success');
+        const failedCount = junkFiles.length - deletedIds.size;
+        if (failedCount > 0) {
+          showToast(
+            language === 'de'
+              ? `${deletedIds.size} Müll-Dateien gelöscht, ${failedCount} fehlgeschlagen.`
+              : `${deletedIds.size} junk files deleted, ${failedCount} failed.`,
+            'warning'
+          );
+        } else {
+          showToast(t('toast.junkFilesDeleted', { count: deletedIds.size }), 'success');
+        }
       },
     });
   };
@@ -869,10 +1193,8 @@ export default function App() {
 
         for (let i = 0; i < targets.length; i++) {
           const target = targets[i];
-          const appliedPath = target.originalPath.replace(target.filename, target.cleanFilename);
-          const currentFolder = target.originalPath.includes('/')
-            ? target.originalPath.slice(0, target.originalPath.lastIndexOf('/'))
-            : '';
+          const currentFolder = getParentFolderPath(target.originalPath);
+          const appliedPath = currentFolder ? `${currentFolder}/${target.cleanFilename}` : target.cleanFilename;
 
           setBatchProgress({
             current: i + 1,
@@ -991,15 +1313,18 @@ export default function App() {
 
         for (let i = 0; i < targets.length; i++) {
           const target = targets[i];
-          const appliedPath = `${target.targetFolder}/${target.filename}`;
+          const destFolder = isPathInTargetFolder(target.originalPath, target.targetFolder, folderName)
+            ? getParentFolderPath(target.originalPath)
+            : resolveRelativeTargetFolder(target.targetFolder, folderName);
+          let appliedPath = destFolder ? `${destFolder}/${target.filename}` : target.filename;
           setBatchProgress({
             current: i + 1,
             total: targets.length,
-            filename: `${target.filename} → /${target.targetFolder}/`,
+            filename: `${target.filename} → /${destFolder || folderName || ''}/`,
             actionTitle: t('batchProgress.moveTitle'),
           });
 
-          let movedHandles: { fileHandle: any; parentDirHandle: any } | null = null;
+          let movedHandles: { fileHandle: any; parentDirHandle: any; actualFolder?: string } | null = null;
           let succeeded = false;
 
           if (directoryHandle) {
@@ -1007,9 +1332,11 @@ export default function App() {
               movedHandles = await moveOrRenameRomDirect(
                 target,
                 directoryHandle,
-                target.targetFolder,
+                destFolder,
                 target.filename
               );
+              const finalFolder = movedHandles?.actualFolder ?? destFolder;
+              appliedPath = finalFolder ? `${finalFolder}/${target.filename}` : target.filename;
               succeeded = true;
               successCount++;
               rollbackItems.push({
@@ -1018,7 +1345,7 @@ export default function App() {
                 previousFilename: target.filename,
                 appliedPath,
                 appliedFilename: target.filename,
-                targetFolder: target.targetFolder,
+                targetFolder: finalFolder,
               });
             } catch (err) {
               console.warn('Fehler beim Verschieben von:', target.filename, err);
@@ -1107,15 +1434,18 @@ export default function App() {
 
         for (let i = 0; i < targets.length; i++) {
           const target = targets[i];
-          const appliedPath = `${target.targetFolder}/${target.cleanFilename}`;
+          const destFolder = isPathInTargetFolder(target.originalPath, target.targetFolder, folderName)
+            ? getParentFolderPath(target.originalPath)
+            : resolveRelativeTargetFolder(target.targetFolder, folderName);
+          let appliedPath = destFolder ? `${destFolder}/${target.cleanFilename}` : target.cleanFilename;
           setBatchProgress({
             current: i + 1,
             total: targets.length,
-            filename: `${target.filename} → /${target.targetFolder}/${target.cleanFilename}`,
+            filename: `${target.filename} → /${destFolder || folderName || ''}/${target.cleanFilename}`,
             actionTitle: t('batchProgress.organizeTitle'),
           });
 
-          let movedHandles: { fileHandle: any; parentDirHandle: any } | null = null;
+          let movedHandles: { fileHandle: any; parentDirHandle: any; actualFolder?: string } | null = null;
           let succeeded = false;
 
           if (directoryHandle) {
@@ -1123,9 +1453,11 @@ export default function App() {
               movedHandles = await moveOrRenameRomDirect(
                 target,
                 directoryHandle,
-                target.targetFolder,
+                destFolder,
                 target.cleanFilename
               );
+              const finalFolder = movedHandles?.actualFolder ?? destFolder;
+              appliedPath = finalFolder ? `${finalFolder}/${target.cleanFilename}` : target.cleanFilename;
               succeeded = true;
               successCount++;
               rollbackItems.push({
@@ -1134,7 +1466,7 @@ export default function App() {
                 previousFilename: target.filename,
                 appliedPath,
                 appliedFilename: target.cleanFilename,
-                targetFolder: target.targetFolder,
+                targetFolder: finalFolder,
               });
             } catch (err) {
               console.warn('Fehler beim Ordnen von:', target.filename, err);
@@ -1212,28 +1544,10 @@ export default function App() {
     let count = 0;
     let coverRenamedCount = 0;
 
-    // Create undo snapshot before executing
-    const rollbackItems: RollbackActionItem[] = selectedActions.map((act) => ({
-      romId: act.rom.id,
-      previousPath: act.rom.originalPath,
-      previousFilename: act.rom.filename,
-      appliedPath: act.targetFolder ? `${act.targetFolder}/${act.cleanFilename}` : act.cleanFilename,
-      appliedFilename: act.cleanFilename,
-      targetFolder: act.targetFolder,
-    }));
-
-    const snapshot: UndoSnapshot = {
-      id: `snap_${Date.now()}`,
-      timestamp: Date.now(),
-      label:
-        language === 'de'
-          ? `Organisieren (${selectedActions.length} Dateien)`
-          : `Organize (${selectedActions.length} files)`,
-      folderName: folderName || 'ROMs',
-      items: rollbackItems,
-    };
-    saveUndoSnapshot(snapshot);
-    setUndoSnapshots(getStoredUndoSnapshots());
+    // Save undo snapshot containing only actions that actually succeeded (using actualFolder casing)
+    const rollbackItems: RollbackActionItem[] = [];
+    let succeededCount = 0;
+    let failedCount = 0;
 
     for (const act of selectedActions) {
       setExecutionProgress({
@@ -1243,7 +1557,7 @@ export default function App() {
       });
 
       const rom = roms.find((r) => r.id === act.rom.id);
-      let movedHandles: { fileHandle: any; parentDirHandle: any } | null = null;
+      let movedHandles: { fileHandle: any; parentDirHandle: any; actualFolder?: string } | null = null;
       if (rom && directoryHandle) {
         try {
           movedHandles = await moveOrRenameRomDirect(
@@ -1264,6 +1578,19 @@ export default function App() {
 
       // Update state in roms (including refreshed filesystem handles)
       if (act.status === 'done') {
+        succeededCount++;
+        const finalFolder = movedHandles?.actualFolder ?? act.targetFolder;
+        const updatedPath = finalFolder ? `${finalFolder}/${act.cleanFilename}` : act.cleanFilename;
+        if (directoryHandle) {
+          rollbackItems.push({
+            romId: act.rom.id,
+            previousPath: act.rom.originalPath,
+            previousFilename: act.rom.filename,
+            appliedPath: updatedPath,
+            appliedFilename: act.cleanFilename,
+            targetFolder: finalFolder,
+          });
+        }
         setRoms((prev) =>
           prev.map((r) =>
             r.id === act.rom.id
@@ -1272,8 +1599,7 @@ export default function App() {
                   filename: act.cleanFilename,
                   cleanFilename: act.cleanFilename,
                   isCleanNamed: true,
-                  originalPath: `${act.targetFolder}/${act.cleanFilename}`,
-                  targetFolder: act.targetFolder,
+                  originalPath: updatedPath,
                   ...(movedHandles
                     ? {
                         fileHandle: movedHandles.fileHandle,
@@ -1284,11 +1610,28 @@ export default function App() {
               : r
           )
         );
+      } else {
+        failedCount++;
       }
 
       count++;
       // Brief yield
       await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+
+    if (rollbackItems.length > 0) {
+      const snapshot: UndoSnapshot = {
+        id: `snap_${Date.now()}`,
+        timestamp: Date.now(),
+        label:
+          language === 'de'
+            ? `Organisieren (${rollbackItems.length} Dateien)`
+            : `Organize (${rollbackItems.length} files)`,
+        folderName: folderName || 'ROMs',
+        items: rollbackItems,
+      };
+      saveUndoSnapshot(snapshot);
+      setUndoSnapshots(getStoredUndoSnapshots());
     }
 
     // Simultaneously sync and rename covers (for renamed ROMs & already-clean ROMs)
@@ -1304,6 +1647,9 @@ export default function App() {
           console.warn('Cover rename failed:', cov.originalCoverFilename, e);
         }
       }
+      if (coverRenamedCount > 0 && coverDirHandle) {
+        await handleRefreshCovers();
+      }
     }
 
     setIsExecutingOrganize(false);
@@ -1312,12 +1658,21 @@ export default function App() {
     const coverMsg = coverRenamedCount > 0
       ? (language === 'de' ? ` (+ ${coverRenamedCount} Covers 1:1 synchronisiert)` : ` (+ ${coverRenamedCount} covers synced 1:1)`)
       : '';
-    showToast(
-      language === 'de'
-        ? `${selectedActions.length} ROMs erfolgreich organisiert${coverMsg}!`
-        : `${selectedActions.length} ROMs successfully organized${coverMsg}!`,
-      'success'
-    );
+    if (failedCount > 0) {
+      showToast(
+        language === 'de'
+          ? `${succeededCount} ROMs organisiert, ${failedCount} fehlgeschlagen${coverMsg}.`
+          : `${succeededCount} ROMs organized, ${failedCount} failed${coverMsg}.`,
+        'warning'
+      );
+    } else {
+      showToast(
+        language === 'de'
+          ? `${succeededCount} ROMs erfolgreich organisiert${coverMsg}!`
+          : `${succeededCount} ROMs successfully organized${coverMsg}!`,
+        'success'
+      );
+    }
   };
 
   // Handler: Assign Cover Image via Drag & Drop on ROM Tile
@@ -1528,19 +1883,32 @@ export default function App() {
       {/* App Header */}
       <Header
         folderName={folderName}
+        coverFolderName={coverFolderName}
         roms={roms}
-        multiDiscCount={multiDiscSets.length}
+        multiDiscCount={pendingMultiDiscSets.length}
         undoCount={undoSnapshots.length}
         sideFileCount={sideFiles.length}
         coverSyncCount={coverSyncSummary.needsRenameCount}
         currentView={currentView}
         onToggleView={(view) => {
+          if (view === 'manager') {
+            setIsWorkflowModalOpen(true);
+            return;
+          }
           setCurrentView(view);
         }}
         onOpenFolderPicker={() => {
-          setRoms([]);
-          setFolderName(null);
-          setCurrentView('manager');
+          setIsWorkflowModalOpen(true);
+        }}
+        onPickCoverDirectory={() => {
+          void handlePickCoverDirectory().catch(() => {
+            showToast(
+              language === 'de'
+                ? 'Direkter Cover-Zugriff hier nicht verfügbar – nutze die Auswahl über SAMMLUNG.'
+                : 'Direct cover picker unavailable here – choose it via Collection.',
+              'info'
+            );
+          });
         }}
         onOpenOrganizeModal={() => setIsOrganizeModalOpen(true)}
         onOpenMultiDiscModal={() => setIsMultiDiscModalOpen(true)}
@@ -1550,6 +1918,7 @@ export default function App() {
         onOpenCoverSyncModal={() => setIsCoverSyncModalOpen(true)}
         onOpenDonateModal={() => setIsDonateModalOpen(true)}
         onOpenMergeCopyModal={() => setIsMergeCopyModalOpen(true)}
+        onOpenAutopilotModal={() => setIsAutopilotModalOpen(true)}
       />
 
       {/* Main Content Area */}
@@ -1558,7 +1927,7 @@ export default function App() {
           /* Explanatory Landing Page */
           <LandingPage
             onStartScan={() => {
-              setCurrentView('manager');
+              setIsWorkflowModalOpen(true);
             }}
             hasLoadedRoms={roms.length > 0}
             onOpenCover3dModal={() => setCurrentView('cover3d')}
@@ -1612,13 +1981,14 @@ export default function App() {
             <FilterBar
               filters={filters}
               onFilterChange={setFilters}
+              availablePlatforms={availablePlatforms}
               counts={counts}
             />
 
             {/* Tab Views */}
             <div className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 space-y-3 pb-8">
-              {/* "Ooppsss, da hat es ein Game mit mehreren Datenträgern!" Zero-Friction Auto-Fix Banner */}
-              {multiDiscSets.length > 0 && (
+              {/* Show action banner ONLY when there are genuinely pending Multi-Disc sets left */}
+              {pendingMultiDiscSets.length > 0 ? (
                 <div className="frosted-glass border-violet-500/35 rounded-2xl p-4 sm:p-5 shadow-2xl flex flex-col md:flex-row items-start md:items-center justify-between gap-4 mt-3 text-slate-100">
                   <div className="flex items-start gap-3.5">
                     <div className="w-11 h-11 rounded-2xl bg-amber-500/20 border border-amber-500/40 text-amber-300 flex items-center justify-center shrink-0 shadow-md text-xl font-bold">
@@ -1627,14 +1997,14 @@ export default function App() {
                     <div>
                       <h3 className="text-sm sm:text-base font-bold text-white">
                         {t('multiDiscBanner.title', {
-                          count: multiDiscSets.length,
-                          gameWord: multiDiscSets.length === 1 ? t('multiDiscBanner.gameSingle') : t('multiDiscBanner.gamePlural'),
+                          count: pendingMultiDiscSets.length,
+                          gameWord: pendingMultiDiscSets.length === 1 ? t('multiDiscBanner.gameSingle') : t('multiDiscBanner.gamePlural'),
                         })}
                       </h3>
                       <p className="text-xs text-slate-300 mt-1 max-w-2xl font-normal">
                         {t('multiDiscBanner.desc', {
-                          samples: multiDiscSets.slice(0, 2).map((s) => s.gameTitle).join(', '),
-                          totalDiscs: multiDiscSets.reduce((sum, s) => sum + s.totalDiscs, 0),
+                          samples: pendingMultiDiscSets.slice(0, 2).map((s) => s.gameTitle).join(', '),
+                          totalDiscs: pendingMultiDiscSets.reduce((sum, s) => sum + s.totalDiscs, 0),
                         })}
                       </p>
                     </div>
@@ -1661,6 +2031,20 @@ export default function App() {
                     </button>
                   </div>
                 </div>
+              ) : (
+                duplicateGroups.length === 0 &&
+                counts.unorganized === 0 &&
+                counts.junk === 0 &&
+                coverSyncSummary.needsRenameCount === 0 && (
+                  <div className="mt-3 px-4 py-3 rounded-xl bg-emerald-950/45 border border-emerald-500/35 flex items-center gap-2.5 text-xs text-emerald-100">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span className="font-semibold">
+                      {language === 'de'
+                        ? 'Alles erledigt & sauber – keine Duplikate, alle Dateien sortiert, alle .m3u-Playlists und Covers aktuell.'
+                        : 'All done & clean – no duplicates, all files sorted, all .m3u playlists and covers up to date.'}
+                    </span>
+                  </div>
+                )
               )}
 
               {filters.viewMode === 'multidisc' && (
@@ -1739,6 +2123,7 @@ export default function App() {
                   )}
                   <RomCatalog
                     roms={filteredRoms}
+                    rootFolderName={folderName}
                     onRenameRom={handleRenameRom}
                     onMoveRom={handleMoveRom}
                     onDeleteRom={handleDeleteRom}
@@ -1781,6 +2166,7 @@ export default function App() {
         hasDirectHandle={Boolean(directoryHandle)}
         isExecuting={isExecutingOrganize}
         executionProgress={executionProgress}
+        onOpenAutopilotModal={() => setIsAutopilotModalOpen(true)}
       />
 
       {/* Multi-Disc & M3U Playlist Modal */}
@@ -1873,10 +2259,14 @@ export default function App() {
         isOpen={isCoverSyncModalOpen}
         onClose={() => setIsCoverSyncModalOpen(false)}
         roms={roms}
-        directoryHandle={directoryHandle}
+        coverFiles={coverFiles}
+        coverFolderName={coverFolderName}
+        multiDiscSets={multiDiscSets}
+        directoryHandle={coverDirHandle || directoryHandle}
+        onPickCoverDirectory={handlePickCoverDirectory}
         showToast={showToast}
         onRomsUpdated={() => {
-          // Re-evaluate
+          void handleRefreshCovers();
           setRoms([...roms]);
         }}
       />
@@ -1899,6 +2289,145 @@ export default function App() {
           />
         </Suspense>
       )}
+
+      {/* One-Click All-in-One Sorglos-Paket Modal (statically imported for zero chunk-load crashes) */}
+      {isAutopilotModalOpen && (
+        <AutopilotModal
+          isOpen={isAutopilotModalOpen}
+            onClose={() => setIsAutopilotModalOpen(false)}
+            roms={roms}
+            directoryHandle={directoryHandle}
+            folderName={folderName}
+            coverFolderName={coverFolderName}
+            onPickCoverDirectory={handlePickCoverDirectory}
+            onRefreshCovers={handleRefreshCovers}
+            onRequestWriteAccess={handlePickRomDirectoryForWorkflow}
+            completedM3uKeys={completedM3uKeys}
+            onMarkM3uCompleted={(key) => {
+              setCompletedM3uKeys((prev) => {
+                const next = new Set(prev);
+                next.add(key);
+                return next;
+              });
+            }}
+            regionPref={regionPref}
+            onRegionPrefChange={handleRegionPrefChange}
+            coverSyncItems={coverSyncItems}
+            onSnapshotCreated={(snapshot) => {
+              saveUndoSnapshot(snapshot);
+              setUndoSnapshots(getStoredUndoSnapshots());
+            }}
+            onRunComplete={(finalRoms, summary) => {
+              setRoms(finalRoms);
+              showToast(
+                language === 'de'
+                  ? `Sorglos-Paket fertig: ${summary.duplicatesDeleted + summary.junkDeleted} gelöscht, ${summary.renamedOrMoved} umbenannt/sortiert, ${summary.playlistsCreated} .m3u erstellt.`
+                  : `All-in-One finished: ${summary.duplicatesDeleted + summary.junkDeleted} deleted, ${summary.renamedOrMoved} renamed/sorted, ${summary.playlistsCreated} .m3u created.`,
+                summary.errors.length > 0 ? 'warning' : 'success'
+              );
+            }}
+            onDownloadAllInOneScript={(
+              scriptType,
+              analyzedRoms,
+              dupsToDelete,
+              m3uSets,
+              useSubfoldersForDiscs
+            ) => {
+              const actions: OrganizeActionItem[] = analyzedRoms
+                .filter(
+                  (r) =>
+                    !r.isJunk &&
+                    !isNonRomDescriptorOrAsset(r.filename) &&
+                    !(r.isDuplicate && r.recommendedAction === 'delete')
+                )
+                .filter(
+                  (r) =>
+                    !isPathInTargetFolder(r.originalPath, r.targetFolder, folderName) ||
+                    (!r.isCleanNamed && !r.isArcadeRom)
+                )
+                .map((r) => {
+                  const needsMove = !isPathInTargetFolder(r.originalPath, r.targetFolder, folderName);
+                  const effFolder = needsMove
+                    ? resolveRelativeTargetFolder(r.targetFolder, folderName)
+                    : getParentFolderPath(r.originalPath);
+                  const cleanName = r.isArcadeRom ? r.filename : r.cleanFilename;
+                  return {
+                    id: `auto_${r.id}`,
+                    rom: r,
+                    currentPath: r.originalPath,
+                    newPath: effFolder ? `${effFolder}/${cleanName}` : cleanName,
+                    targetFolder: effFolder,
+                    cleanFilename: cleanName,
+                    type:
+                      needsMove && !r.isCleanNamed
+                        ? 'rename_and_move'
+                        : needsMove
+                        ? 'move_only'
+                        : 'rename_only',
+                    selected: true,
+                    status: 'pending',
+                  };
+                });
+
+              let content = '';
+              let filename = 'Sorglos_Paket.ps1';
+              if (scriptType === 'bat') {
+                content = generateBatchScript(
+                  actions,
+                  dupsToDelete,
+                  m3uSets,
+                  useSubfoldersForDiscs,
+                  coverSyncItems
+                );
+                filename = 'Sorglos_Paket_Windows.bat';
+              } else if (scriptType === 'sh') {
+                content = generateBashScript(
+                  actions,
+                  dupsToDelete,
+                  m3uSets,
+                  useSubfoldersForDiscs,
+                  coverSyncItems
+                );
+                filename = 'Sorglos_Paket_Linux_Mac.sh';
+              } else {
+                content = generatePowerShellScript(
+                  actions,
+                  dupsToDelete,
+                  m3uSets,
+                  useSubfoldersForDiscs,
+                  coverSyncItems
+                );
+                filename = 'Sorglos_Paket_PowerShell.ps1';
+              }
+              downloadScriptFile(content, filename);
+              showToast(
+                language === 'de'
+                  ? `Komplett-Skript "${filename}" heruntergeladen!`
+                  : `All-in-One script "${filename}" downloaded!`,
+                'success'
+              );
+            }}
+          />
+      )}
+
+      {/* Unified 2-Choice Collection Workflow Modal (Manual vs. Rundum-Sorglos + ROM & Cover Folders) */}
+      <CollectionWorkflowModal
+        isOpen={isWorkflowModalOpen}
+        onClose={() => setIsWorkflowModalOpen(false)}
+        hasExistingRoms={roms.length > 0}
+        romFolderName={folderName}
+        coverFolderName={coverFolderName}
+        coverCount={coverFiles.length}
+        isScanningRoms={isScanning}
+        isScanningCovers={isScanningCovers}
+        scanProgress={scanProgress}
+        onPickRomDirectory={handlePickRomDirectoryForWorkflow}
+        onPickRomFiles={handlePickRomFilesForWorkflow}
+        onPickCoverDirectory={handlePickCoverDirectory}
+        onPickCoverFiles={handlePickCoverFiles}
+        onClearCoverDirectory={handleClearCoverDirectory}
+        onComplete={handleWorkflowComplete}
+      />
 
       {/* Non-intrusive Toast Notification */}
       {toast && (

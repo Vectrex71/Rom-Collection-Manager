@@ -7,6 +7,7 @@ import { useTranslation } from '../i18n';
 interface FilterBarProps {
   filters: ScanFilters;
   onFilterChange: (newFilters: ScanFilters) => void;
+  availablePlatforms?: PlatformCode[];
   counts: {
     total: number;
     duplicates: number;
@@ -22,8 +23,12 @@ interface FilterBarProps {
 export const FilterBar: React.FC<FilterBarProps> = ({
   filters,
   onFilterChange,
+  availablePlatforms,
   counts,
 }) => {
+  const visiblePlatforms = availablePlatforms
+    ? PLATFORMS.filter((p) => availablePlatforms.includes(p.id))
+    : PLATFORMS;
   const { t } = useTranslation();
 
   const setViewMode = (mode: ScanFilters['viewMode']) => {
@@ -159,7 +164,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           </div>
 
           {/* Search Bar */}
-          <div className="relative w-full md:w-64">
+          <div className="relative w-full md:w-72 lg:w-80 shrink-0">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               id="input-rom-search"
@@ -180,38 +185,40 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           </div>
         </div>
 
-        {/* Bottom Row: Platform Pills */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 text-xs scrollbar-thin">
-          <span className="text-slate-300 text-[11px] font-medium mr-1 uppercase shrink-0">Systeme:</span>
-          {PLATFORMS.map((plat) => {
-            const active = filters.selectedPlatforms.includes(plat.id);
-            return (
-              <button
-                key={plat.id}
-                onClick={() => togglePlatform(plat.id)}
-                title={plat.name}
-                className={`px-2 py-0.5 rounded text-[11px] font-medium whitespace-nowrap transition cursor-pointer border ${
-                  active
-                    ? 'bg-violet-600 text-white border-violet-400 shadow-xs'
-                    : 'bg-slate-900/40 border-white/10 text-slate-300 hover:bg-slate-800/60 hover:text-white'
-                }`}
-              >
-                {plat.shortCode}
-              </button>
-            );
-          })}
+        {/* Bottom Row: Platform Pills (only shown when multiple systems are loaded) */}
+        {visiblePlatforms.length > 1 && (
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 text-xs scrollbar-thin">
+            <span className="text-slate-300 text-[11px] font-medium mr-1 uppercase shrink-0">Systeme:</span>
+            {visiblePlatforms.map((plat) => {
+              const active = filters.selectedPlatforms.includes(plat.id);
+              return (
+                <button
+                  key={plat.id}
+                  onClick={() => togglePlatform(plat.id)}
+                  title={plat.name}
+                  className={`px-2 py-0.5 rounded text-[11px] font-medium whitespace-nowrap transition cursor-pointer border ${
+                    active
+                      ? 'bg-violet-600 text-white border-violet-400 shadow-xs'
+                      : 'bg-slate-900/40 border-white/10 text-slate-300 hover:bg-slate-800/60 hover:text-white'
+                  }`}
+                >
+                  {plat.shortCode}
+                </button>
+              );
+            })}
 
-          {(filters.selectedPlatforms.length < PLATFORMS.length ||
-            filters.selectedGenres.length > 0 ||
-            filters.searchQuery) && (
-            <button
-              onClick={clearAllPlatformFilters}
-              className="ml-auto text-[11px] text-amber-300 hover:text-amber-200 font-medium whitespace-nowrap cursor-pointer px-2 py-0.5 rounded bg-slate-900/60 border border-white/15 backdrop-blur-xs"
-            >
-              {t('filterBar.clearFilter')}
-            </button>
-          )}
-        </div>
+            {(filters.selectedPlatforms.length < PLATFORMS.length ||
+              filters.selectedGenres.length > 0 ||
+              filters.searchQuery) && (
+              <button
+                onClick={clearAllPlatformFilters}
+                className="ml-auto text-[11px] text-amber-300 hover:text-amber-200 font-medium whitespace-nowrap cursor-pointer px-2 py-0.5 rounded bg-slate-900/60 border border-white/15 backdrop-blur-xs"
+              >
+                {t('filterBar.clearFilter')}
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

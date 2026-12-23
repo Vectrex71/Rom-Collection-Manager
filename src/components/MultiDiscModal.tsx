@@ -3,6 +3,7 @@ import { MultiDiscSet, RomFile } from '../types';
 import {
   downloadSingleM3U,
   createM3UDirect,
+  extractSubfolderFromSet,
   generateStandaloneMultiDiscBat,
   generateStandaloneMultiDiscPowerShell,
   generateStandaloneMultiDiscBash,
@@ -138,6 +139,7 @@ export const MultiDiscModal: React.FC<MultiDiscModalProps> = ({
     setStatusMessage(null);
 
     const allUpdatedDiscs: RomFile[] = [];
+    const errors: string[] = [];
 
     try {
       for (let i = 0; i < multiDiscSets.length; i++) {
@@ -148,31 +150,39 @@ export const MultiDiscModal: React.FC<MultiDiscModalProps> = ({
           title: set.gameTitle,
         });
 
-        const res = await createM3UDirect(set, rootDirectoryHandle, useSubfolders);
-        if (res && res.updatedDiscs) {
-          allUpdatedDiscs.push(...res.updatedDiscs);
+        try {
+          const res = await createM3UDirect(set, rootDirectoryHandle, useSubfolders);
+          if (res && res.updatedDiscs) {
+            allUpdatedDiscs.push(...res.updatedDiscs);
+          }
+        } catch (err: any) {
+          console.error(`Fehler bei ${set.gameTitle}:`, err);
+          errors.push(`${set.gameTitle}: ${err?.message || err}`);
         }
       }
 
-      // Update parent ROM list state if provided
+      // Update parent ROM list state for all succeeded sets
       if (onUpdateRoms && allRoms && allUpdatedDiscs.length > 0) {
         const discMap = new Map(allUpdatedDiscs.map((d) => [d.id, d]));
         const newRoms = allRoms.map((rom) => discMap.get(rom.id) || rom);
         onUpdateRoms(newRoms);
       }
 
-      setStatusMessage({
-        type: 'success',
-        text: language === 'de'
-          ? `Vollautomatisch erledigt! Alle ${multiDiscSets.length} Spiele (${totalDiscsCount} Disks) wurden in Unterordner sortiert und alle .m3u Playlists geschrieben.`
-          : `Completed automatically! All ${multiDiscSets.length} games (${totalDiscsCount} discs) sorted into subfolders and all .m3u playlists generated.`,
-      });
-    } catch (err: any) {
-      console.error('Fehler beim direkten Ausführen:', err);
-      setStatusMessage({
-        type: 'error',
-        text: `${language === 'de' ? 'Fehler beim Ausführen' : 'Execution error'}: ${err?.message || err}`,
-      });
+      if (errors.length === 0) {
+        setStatusMessage({
+          type: 'success',
+          text: language === 'de'
+            ? `Vollautomatisch erledigt! Alle ${multiDiscSets.length} Spiele (${totalDiscsCount} Disks) wurden in Unterordner sortiert und alle .m3u Playlists geschrieben.`
+            : `Completed automatically! All ${multiDiscSets.length} games (${totalDiscsCount} discs) sorted into subfolders and all .m3u playlists generated.`,
+        });
+      } else {
+        setStatusMessage({
+          type: 'error',
+          text: language === 'de'
+            ? `${multiDiscSets.length - errors.length} von ${multiDiscSets.length} Spielen fertig. Fehler: ${errors.join(' | ')}`
+            : `${multiDiscSets.length - errors.length} of ${multiDiscSets.length} games done. Errors: ${errors.join(' | ')}`,
+        });
+      }
     } finally {
       setIsApplyingDirect(false);
       setDirectProgress(null);
@@ -428,7 +438,7 @@ export const MultiDiscModal: React.FC<MultiDiscModalProps> = ({
                     <p className="text-slate-400 mt-0.5">
                       {language === 'de' ? 'Zielordner:' : 'Target folder:'}{' '}
                       <span className="font-mono text-slate-200 bg-slate-800 px-1.5 py-0.5 rounded border border-white/10">
-                        {currentSet.targetFolder}/{useSubfolders ? `${currentSet.gameTitle}/` : ''}
+                        {currentSet.targetFolder}/{useSubfolders ? `${extractSubfolderFromSet(currentSet)}/` : ''}
                       </span>
                     </p>
                   </div>

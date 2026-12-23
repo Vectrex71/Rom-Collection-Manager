@@ -100,13 +100,26 @@ export function detectSideFiles(roms: RomFile[]): SideFileItem[] {
       const matchingBin = `${dirPrefix}${baseWithoutExt}.bin`.toLowerCase();
       const matchingIso = `${dirPrefix}${baseWithoutExt}.iso`.toLowerCase();
 
+      const hasMultiTrackSibling = roms.some((other) => {
+        if (other.id === rom.id) return false;
+        const oLower = other.originalPath.toLowerCase();
+        if (!oLower.startsWith(dirPrefix.toLowerCase())) return false;
+        const oRest = oLower.slice(dirPrefix.length);
+        if (oRest.includes('/')) return false;
+        const oDot = oRest.lastIndexOf('.');
+        const oExt = oDot !== -1 ? oRest.slice(oDot) : '';
+        if (!['.bin', '.iso', '.img', '.wav', '.flac', '.ogg', '.mp3'].includes(oExt)) return false;
+        const oBase = oDot !== -1 ? oRest.slice(0, oDot) : oRest;
+        return oBase === baseWithoutExt || oBase.startsWith(`${baseWithoutExt} (track`);
+      });
+
       if (pathSet.has(matchingChd)) {
         category = 'orphaned_cue';
         categoryLabel = 'Überflüssige .cue (CHD vorhanden)';
         reason = `Zu diesem Spiel existiert bereits eine kompakte .chd-Datei. Das .cue ist redundant.`;
         suggestedAction = 'delete';
-      } else if (!pathSet.has(matchingBin) && !pathSet.has(matchingIso) && !rom.isMultiDisc) {
-        // Standalone .cue without associated .bin/.iso
+      } else if (!pathSet.has(matchingBin) && !pathSet.has(matchingIso) && !hasMultiTrackSibling && !rom.isMultiDisc) {
+        // Standalone .cue without associated .bin/.iso/multi-track files
         category = 'orphaned_cue';
         categoryLabel = 'Verwaiste .cue (Keine Track-Datei)';
         reason = `Keine zugehörige .bin oder .iso Datei im Ordner gefunden.`;

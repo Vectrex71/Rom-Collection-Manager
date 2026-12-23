@@ -96,6 +96,120 @@ export function isJunkFile(filename: string): JunkCheckResult {
 }
 
 /**
+ * Identifies non-ROM descriptor/playlist/artwork/documentation files that must NEVER
+ * be flagged as duplicates of games or auto-deleted during duplicate cleanup.
+ */
+export function isNonRomDescriptorOrAsset(filename: string): boolean {
+  const lower = (filename || '').toLowerCase().trim();
+  const lastDot = lower.lastIndexOf('.');
+  if (lastDot === -1) return false;
+  const ext = lower.slice(lastDot);
+
+  const nonRomExts = new Set([
+    // Playlists & disc descriptors (must never be treated as duplicates of .chd/.bin/.iso!)
+    '.m3u',
+    '.cue',
+    '.ccd',
+    '.sub',
+    '.gdi',
+    '.sbi',
+    '.mds',
+    '.toc',
+    // Images / covers / artwork
+    '.png',
+    '.jpg',
+    '.jpeg',
+    '.webp',
+    '.gif',
+    '.bmp',
+    '.svg',
+    '.ico',
+    // Metadata / docs / scraper files
+    '.xml',
+    '.json',
+    '.nfo',
+    '.diz',
+    '.txt',
+    '.doc',
+    '.rtf',
+    '.pdf',
+    '.md',
+    '.url',
+    '.webloc',
+    '.lnk',
+    '.html',
+    '.htm',
+    '.sfv',
+    '.md5',
+    '.sha1',
+    '.crc',
+    '.dat',
+    '.cfg',
+    '.ini',
+    '.opt',
+    '.srm',
+    '.sav',
+    '.state',
+    '.rtc',
+    '.cht',
+    '.bps',
+    '.ips',
+    '.ups',
+    '.xdelta',
+  ]);
+  return nonRomExts.has(ext);
+}
+
+/**
+ * Builds a strict, collision-resistant comparison key for duplicate & folder matching:
+ * - Strips accents/diacritics (Pokémon === Pokemon)
+ * - Strips leading/trailing "The" ("The Legend of Zelda" === "Legend of Zelda, The")
+ * - Converts "&" to "and"
+ * - Converts standalone Roman numeral sequels (II..X) to digits ("Wing Commander III" === "Wing Commander 3")
+ * - Collapses all spaces and punctuation ("CreatureShock" === "Creature Shock", "BrainDead 13" === "Brain Dead 13")
+ */
+export function normalizeDuplicateKey(title: string): string {
+  const romanMap: Record<string, string> = {
+    ii: '2',
+    iii: '3',
+    iv: '4',
+    v: '5',
+    vi: '6',
+    vii: '7',
+    viii: '8',
+    ix: '9',
+    x: '10',
+  };
+
+  let s = (title || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\.m3u$/i, '')
+    .replace(/\[.*?\]/g, ' ')
+    .replace(/\(.*?\)/g, ' ')
+    .replace(/&/g, ' and ')
+    .replace(/,\s*the\s*$/i, '')
+    .replace(/^\s*the\s+/i, '')
+    .replace(/\s*[-_]\s*(?:copy|kopie)(?:\s*\d+)?\s*$/i, '')
+    .replace(/['’`]/g, '')
+    .replace(/[^a-zA-Z0-9]+/g, ' ')
+    .trim()
+    .toLowerCase();
+
+  if (!s) return '';
+
+  // Convert standalone Roman numerals after the first word (avoids mangling single-word titles like "V" or "X")
+  const tokens = s.split(/\s+/);
+  for (let i = 1; i < tokens.length; i++) {
+    if (romanMap[tokens[i]]) {
+      tokens[i] = romanMap[tokens[i]];
+    }
+  }
+
+  return tokens.join('');
+}
+
+/**
  * Extracts Disc/Disk/Side information from filenames (e.g. Disk 1, Disc 2, Side A, CD1).
  */
 export function extractDiscInfo(filename: string): DiscInfo | undefined {
@@ -147,7 +261,8 @@ export function extractDiscInfo(filename: string): DiscInfo | undefined {
   }
 
   // 3. Delimited words: "Game Disk 1", "Game Disc 2", "Game Side B"
-  const wordRegex = /\b(?:Disk|Disc|Disque|Side|Face)\s*([A-Za-z0-9]+)(?:\s*(?:of|\/)\s*(\d+))?\b/i;
+  // Strict: require digits or a single standalone letter (A-Z) so titles like "Disc Golf" or "Side Scrolling" are NOT misdetected!
+  const wordRegex = /\b(?:Disk|Disc|Disque|Side|Face)\s*(\d+|[A-Za-z])(?:\s*(?:of|\/)\s*(\d+))?\b/i;
   const wordMatch = base.match(wordRegex);
   if (wordMatch) {
     const rawVal = wordMatch[1];
@@ -179,8 +294,8 @@ export function extractDiscInfo(filename: string): DiscInfo | undefined {
     };
   }
 
-  // 5. Underscore/hyphen suffix: "Game_Disk1", "Game-Disc2"
-  const altRegex = /[_\-](?:Disk|Disc|Disque|Side)([0-9A-Za-z])\b/i;
+  // 5. Underscore/hyphen suffix: "Game_Disk1", "Game-Disc2", "Game_Disk_1", "Game-Side-A"
+  const altRegex = /[_\-](?:Disk|Disc|Disque|Side)[_\-]?(\d+|[A-D])\b/i;
   const altMatch = base.match(altRegex);
   if (altMatch) {
     const rawVal = altMatch[1];
@@ -188,11 +303,46 @@ export function extractDiscInfo(filename: string): DiscInfo | undefined {
     if (isNaN(num)) {
       num = rawVal.toUpperCase().charCodeAt(0) - 64;
     }
+    const isSide = /side/i.test(altMatch[0]);
+    const isDisc = /disc/i.test(altMatch[0]);
+    const prefix = isSide ? 'Side' : isDisc ? 'Disc' : 'Disk';
     return {
       discNumber: Math.max(1, isNaN(num) ? 1 : num),
-      discLabel: `Disk ${rawVal.toUpperCase()}`,
+      discLabel: `${prefix} ${rawVal.toUpperCase()}`,
       rawMatch: altMatch[0],
     };
+  }
+
+  // 6. Short numeric disc tags common in Amiga/home-computer sets: "(D1)", "[D2]", "_d1", "-d3"
+  // Strictly require digits after D so German region tags like "(D)" or "(DE)" are NEVER matched!
+  const shortDiskRegex = /[\(\[_-]D(\d+)(?:[\)\]]|\b)/i;
+  const shortDiskMatch = base.match(shortDiskRegex);
+  if (shortDiskMatch) {
+    const num = parseInt(shortDiskMatch[1], 10);
+    if (!isNaN(num) && num >= 1 && num <= 20) {
+      return {
+        discNumber: num,
+        discLabel: `Disk ${num}`,
+        rawMatch: shortDiskMatch[0],
+      };
+    }
+  }
+
+  // 7. Parenthesized/bracketed fraction tags common in Amiga IPF/SPS/TOSEC sets: "(1 of 2)", "[2 of 4]", "(1/3)"
+  // Strictly require 1 <= num <= total <= 20 and total >= 2 inside () or [] to avoid false positives.
+  const fractionRegex = /[\(\[]\s*(\d{1,2})\s*(?:of|\/)\s*(\d{1,2})\s*[\)\]]/i;
+  const fractionMatch = base.match(fractionRegex);
+  if (fractionMatch) {
+    const num = parseInt(fractionMatch[1], 10);
+    const total = parseInt(fractionMatch[2], 10);
+    if (!isNaN(num) && !isNaN(total) && total >= 2 && total <= 20 && num >= 1 && num <= total) {
+      return {
+        discNumber: num,
+        totalDiscs: total,
+        discLabel: `Disk ${num}`,
+        rawMatch: fractionMatch[0],
+      };
+    }
   }
 
   return undefined;
@@ -210,13 +360,7 @@ export function detectPlatform(
   const lastDot = filename.lastIndexOf('.');
   const ext = lastDot !== -1 ? filename.slice(lastDot).toLowerCase() : '';
 
-  // 1. DISTINCT EXTENSIONS (Unique to a single platform, e.g. .adf is always Amiga, .sfc is SNES, .nes is NES)
-  const extPlat = getPlatformByExtension(ext);
-  if (extPlat !== 'OTHER') {
-    return extPlat;
-  }
-
-  // 2. Gather directory segments (closest parent first)
+  // 1. Gather directory segments (closest parent first)
   const folderSegments: string[] = [];
   if (parentPath) {
     const parts = parentPath.split(/[\/\\]+/).filter(Boolean);
@@ -228,7 +372,7 @@ export function detectPlatform(
     folderSegments.push(rootFolderName);
   }
 
-  // 2. Check exact Batocera / RetroPie / Frontend folder matches first
+  // 2. Check exact Batocera / RetroPie / Frontend folder matches first (authoritative for shared extensions like .adf/.hdf/.d64)
   for (const seg of folderSegments) {
     const matchedByFolder = getPlatformByFolder(seg);
     if (matchedByFolder) return matchedByFolder;
@@ -384,49 +528,65 @@ export function detectPlatform(
   if (matchFolder(/(^|[\s_.-])(electronic\s*handheld|handhelds)($|[\s_.-])/i)) return 'ELECTRONIC_HANDHELD';
   if (matchFolder(/(^|[\s_.-])(tiger\s*electronics|game\.?com)($|[\s_.-])/i)) return 'TIGER';
 
-  // 2. FILENAME SYSTEM TAGS (e.g. "Bubble Bobble 4CPC.dsk", "Game (SNES).zip")
-  const baseWithoutExt = lastDot !== -1 ? filename.slice(0, lastDot) : filename;
-  if (/(\b|[\(_\[])(4CPC|CPC|Amstrad)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'AMSTRAD_CPC';
-  if (/(\b|[\(_\[])(GX4000)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'AMSTRAD_GX4000';
-  if (/(\b|[\(_\[])(4C64|C64|Commodore\s*64)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'C64';
-  if (/(\b|[\(_\[])(Amiga|A500|A1200)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'AMIGA';
-  if (/(\b|[\(_\[])(CD32)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'AMIGA_CD32';
-  if (/(\b|[\(_\[])(ZX|Spectrum)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'ZX_SPECTRUM';
-  if (/(\b|[\(_\[])(ZX81)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'ZX81';
-  if (/(\b|[\(_\[])(SNES|SFC)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'SNES';
-  if (/(\b|[\(_\[])(NES|FC)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'NES';
-  if (/(\b|[\(_\[])(N64)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'N64';
-  if (/(\b|[\(_\[])(GBA)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'GBA';
-  if (/(\b|[\(_\[])(GBC)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'GBC';
-  if (/(\b|[\(_\[])(Genesis|MegaDrive|MD)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'GENESIS';
-  if (/(\b|[\(_\[])(SMS|MasterSystem)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'MASTERSYSTEM';
-  if (/(\b|[\(_\[])(GameGear|GG)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'GAMEGEAR';
-  if (/(\b|[\(_\[])(PS1|PSX)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'PS1';
-  if (/(\b|[\(_\[])(PS2)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'PS2';
-  if (/(\b|[\(_\[])(PS3)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'PS3';
-  if (/(\b|[\(_\[])(PSP)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'PSP';
-  if (/(\b|[\(_\[])(PSVita|PS_Vita)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'PS_VITA';
-  if (/(\b|[\(_\[])(NDS)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'NDS';
-  if (/(\b|[\(_\[])(3DS)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'N3DS';
-  if (/(\b|[\(_\[])(GameCube|NGC)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'GAMECUBE';
-  if (/(\b|[\(_\[])(Wii)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'WII';
-  if (/(\b|[\(_\[])(Dreamcast|DC)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'DREAMCAST';
-  if (/(\b|[\(_\[])(Saturn)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'SATURN';
-  if (/(\b|[\(_\[])(PCE|TurboGrafx)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'PCE';
-  if (/(\b|[\(_\[])(NeoGeo)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'NEOGEO';
-  if (/(\b|[\(_\[])(NGP)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'NEOGEO_POCKET';
-  if (/(\b|[\(_\[])(NGPC)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'NEOGEO_POCKET_COLOR';
-  if (/(\b|[\(_\[])(WonderSwan|WS)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'WONDERSWAN';
-  if (/(\b|[\(_\[])(WSC)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'WONDERSWAN_COLOR';
-  if (/(\b|[\(_\[])(3DO)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'PANASONIC_3DO';
-  if (/(\b|[\(_\[])(Vectrex)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'VECTREX';
-  if (/(\b|[\(_\[])(Lynx)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'ATARI_LYNX';
-  if (/(\b|[\(_\[])(Jaguar)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'ATARI_JAGUAR';
-  if (/(\b|[\(_\[])(X68000|X68K)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'SHARP_X68000';
-  if (/(\b|[\(_\[])(MSX)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'MSX';
-  if (/(\b|[\(_\[])(Xbox)(\b|[\)\]_])/i.test(baseWithoutExt)) return 'XBOX';
+  // 4. EXTENSION MATCH (distinct extensions and preferred defaults for shared ones like .adf/.hdf/.d64)
+  const extPlat = getPlatformByExtension(ext);
+  if (extPlat !== 'OTHER') {
+    return extPlat;
+  }
 
-  // 4. FALLBACK FOR AMBIGUOUS EXTENSIONS
+  // 5. FILENAME SYSTEM TAGS — STRICT: only match explicit bracketed/parenthesized tags like "(SNES)" or "[GBA]"
+  // (plus legacy "4CPC"/"4C64"/"4AMIGA" suffixes). Never match bare words in game titles like
+  // "Jaguar XJ220", "GBA Championship Basketball", or "Saturn"!
+  const baseWithoutExt = lastDot !== -1 ? filename.slice(0, lastDot) : filename;
+  if (/(?:^|[\s_\(\[])(4CPC)(?:$|[\s_\)\]])/i.test(baseWithoutExt)) return 'AMSTRAD_CPC';
+  if (/(?:^|[\s_\(\[])(4C64)(?:$|[\s_\)\]])/i.test(baseWithoutExt)) return 'C64';
+  if (/(?:^|[\s_\(\[])(4AMIGA)(?:$|[\s_\)\]])/i.test(baseWithoutExt)) return 'AMIGA';
+
+  const explicitTags = baseWithoutExt.match(/\([^)]*\)|\[[^\]]*\]/g) || [];
+  const tagText = explicitTags.join(' ');
+  if (tagText) {
+    if (/[\(\[]\s*(?:CPC|Amstrad)\s*[\)\]]/i.test(tagText)) return 'AMSTRAD_CPC';
+    if (/[\(\[]\s*GX4000\s*[\)\]]/i.test(tagText)) return 'AMSTRAD_GX4000';
+    if (/[\(\[]\s*(?:C64|Commodore\s*64)\s*[\)\]]/i.test(tagText)) return 'C64';
+    if (/[\(\[]\s*(?:Amiga|A500|A1200)\s*[\)\]]/i.test(tagText)) return 'AMIGA';
+    if (/[\(\[]\s*CD32\s*[\)\]]/i.test(tagText)) return 'AMIGA_CD32';
+    if (/[\(\[]\s*(?:ZX|ZX\s*Spectrum|Spectrum)\s*[\)\]]/i.test(tagText)) return 'ZX_SPECTRUM';
+    if (/[\(\[]\s*ZX81\s*[\)\]]/i.test(tagText)) return 'ZX81';
+    if (/[\(\[]\s*(?:SNES|SFC)\s*[\)\]]/i.test(tagText)) return 'SNES';
+    if (/[\(\[]\s*(?:NES|Famicom)\s*[\)\]]/i.test(tagText)) return 'NES';
+    if (/[\(\[]\s*N64\s*[\)\]]/i.test(tagText)) return 'N64';
+    if (/[\(\[]\s*GBA\s*[\)\]]/i.test(tagText)) return 'GBA';
+    if (/[\(\[]\s*GBC\s*[\)\]]/i.test(tagText)) return 'GBC';
+    if (/[\(\[]\s*(?:Genesis|MegaDrive|Mega\s*Drive|MD)\s*[\)\]]/i.test(tagText)) return 'GENESIS';
+    if (/[\(\[]\s*(?:SMS|MasterSystem|Master\s*System)\s*[\)\]]/i.test(tagText)) return 'MASTERSYSTEM';
+    if (/[\(\[]\s*(?:GameGear|Game\s*Gear|GG)\s*[\)\]]/i.test(tagText)) return 'GAMEGEAR';
+    if (/[\(\[]\s*(?:PS1|PSX)\s*[\)\]]/i.test(tagText)) return 'PS1';
+    if (/[\(\[]\s*PS2\s*[\)\]]/i.test(tagText)) return 'PS2';
+    if (/[\(\[]\s*PS3\s*[\)\]]/i.test(tagText)) return 'PS3';
+    if (/[\(\[]\s*PSP\s*[\)\]]/i.test(tagText)) return 'PSP';
+    if (/[\(\[]\s*(?:PSVita|PS\s*Vita|PS_Vita)\s*[\)\]]/i.test(tagText)) return 'PS_VITA';
+    if (/[\(\[]\s*NDS\s*[\)\]]/i.test(tagText)) return 'NDS';
+    if (/[\(\[]\s*3DS\s*[\)\]]/i.test(tagText)) return 'N3DS';
+    if (/[\(\[]\s*(?:GameCube|NGC)\s*[\)\]]/i.test(tagText)) return 'GAMECUBE';
+    if (/[\(\[]\s*Wii\s*[\)\]]/i.test(tagText)) return 'WII';
+    if (/[\(\[]\s*(?:Dreamcast|DC)\s*[\)\]]/i.test(tagText)) return 'DREAMCAST';
+    if (/[\(\[]\s*Saturn\s*[\)\]]/i.test(tagText)) return 'SATURN';
+    if (/[\(\[]\s*(?:PCE|PC\s*Engine|TurboGrafx)\s*[\)\]]/i.test(tagText)) return 'PCE';
+    if (/[\(\[]\s*(?:NeoGeo|Neo\s*Geo)\s*[\)\]]/i.test(tagText)) return 'NEOGEO';
+    if (/[\(\[]\s*NGP\s*[\)\]]/i.test(tagText)) return 'NEOGEO_POCKET';
+    if (/[\(\[]\s*NGPC\s*[\)\]]/i.test(tagText)) return 'NEOGEO_POCKET_COLOR';
+    if (/[\(\[]\s*(?:WonderSwan|WS)\s*[\)\]]/i.test(tagText)) return 'WONDERSWAN';
+    if (/[\(\[]\s*WSC\s*[\)\]]/i.test(tagText)) return 'WONDERSWAN_COLOR';
+    if (/[\(\[]\s*3DO\s*[\)\]]/i.test(tagText)) return 'PANASONIC_3DO';
+    if (/[\(\[]\s*Vectrex\s*[\)\]]/i.test(tagText)) return 'VECTREX';
+    if (/[\(\[]\s*Lynx\s*[\)\]]/i.test(tagText)) return 'ATARI_LYNX';
+    if (/[\(\[]\s*Jaguar\s*[\)\]]/i.test(tagText)) return 'ATARI_JAGUAR';
+    if (/[\(\[]\s*(?:X68000|X68K)\s*[\)\]]/i.test(tagText)) return 'SHARP_X68000';
+    if (/[\(\[]\s*MSX\s*[\)\]]/i.test(tagText)) return 'MSX';
+    if (/[\(\[]\s*Xbox\s*[\)\]]/i.test(tagText)) return 'XBOX';
+  }
+
+  // 6. FALLBACK FOR AMBIGUOUS EXTENSIONS
   if (ext === '.dsk') {
     // Standard Amstrad CPC floppy disk image format
     return 'AMSTRAD_CPC';
@@ -438,7 +598,8 @@ export function detectPlatform(
 export function parseRomFilename(
   filename: string,
   parentPath?: string,
-  rootFolderName?: string
+  rootFolderName?: string,
+  forcedPlatform?: PlatformCode
 ): ParsedRomInfo {
   const junkCheck = isJunkFile(filename);
   const lastDot = filename.lastIndexOf('.');
@@ -462,8 +623,11 @@ export function parseRomFilename(
     };
   }
 
-  // Detect platform safely with hierarchy
-  const platform = detectPlatform(filename, parentPath, rootFolderName);
+  // Detect platform safely with hierarchy (or use inferred single-system folder platform)
+  const platform =
+    forcedPlatform && forcedPlatform !== 'OTHER'
+      ? forcedPlatform
+      : detectPlatform(filename, parentPath, rootFolderName);
   const platMeta = getPlatformMetadata(platform);
   const targetFolder = platMeta ? platMeta.targetFolder : (platform === 'OTHER' ? 'Misc' : platform);
 
@@ -477,8 +641,8 @@ export function parseRomFilename(
   let hackDetails: string | undefined;
   let isHackOrTranslation = false;
 
-  // 1. Translations
-  if (/(?:\[T[+-](?:Ger|Deu|German|Deutsch)\]|\(German\s*Translation\)|\(Deutsch\s*Patch\)|\(DE\))/i.test(base)) {
+  // 1. Translations (explicit fan translations only; official (German)/(DE) releases are handled as region Germany)
+  if (/(?:\[T[+-](?:Ger|Deu|German|Deutsch)\]|\(German\s*Translation\)|\(Deutsch\s*Patch\)|\(German\s*Patch\))/i.test(base)) {
     editionType = 'translation';
     translationLanguage = 'Deutsch';
     isHackOrTranslation = true;
@@ -528,17 +692,35 @@ export function parseRomFilename(
     editionType = 'prototype';
   }
 
-  // Detect region
+  // Detect region (explicit parenthesized/bracketed tags take strict priority over loose letters in game titles!)
   let region: string | undefined;
-  if (/\b(USA|U)\b/i.test(base) || base.includes('(USA)') || base.includes('(U)')) {
-    region = 'USA';
-  } else if (/\b(Europe|E|EUR)\b/i.test(base) || base.includes('(Europe)') || base.includes('(E)')) {
-    region = 'Europe';
-  } else if (/\b(Japan|J|JPN)\b/i.test(base) || base.includes('(Japan)') || base.includes('(J)')) {
-    region = 'Japan';
-  } else if (/\b(Germany|G|GER)\b/i.test(base) || base.includes('(Germany)') || base.includes('(G)')) {
+  const tagMatches = base.match(/\([^)]*\)|\[[^\]]*\]/g) || [];
+  const tagBlob = tagMatches.join(' ');
+
+  if (/\((?:Germany|German|Deutsch|DE|GER|G|D)(?:,\s*[^)]*)?\)|\[(?:Germany|German|Deutsch|DE|GER|G|D)\]/i.test(base)) {
     region = 'Germany';
-  } else if (/\b(World|W)\b/i.test(base) || base.includes('(World)')) {
+  } else if (/\((?:Europe|EUR|EU|E|UK|France|Spain|Italy|Netherlands|Sweden|Austria|Switzerland)(?:,\s*[^)]*)?\)|\[(?:Europe|EUR|EU|E|UK|F|S|I|NL)\]/i.test(base)) {
+    region = 'Europe';
+  } else if (/\((?:USA|US|U|North America)(?:,\s*[^)]*)?\)|\[(?:USA|US|U)\]/i.test(base)) {
+    region = 'USA';
+  } else if (/\((?:Japan|JPN|JP|J)(?:,\s*[^)]*)?\)|\[(?:Japan|JPN|JP|J)\]/i.test(base)) {
+    region = 'Japan';
+  } else if (/\((?:World|W)\)|\[(?:World|W)\]/i.test(base)) {
+    region = 'World';
+  } else if (/\((?:En|Fr|De|Es|It|Nl|Pt|Sv)(?:,(?:\s*)(?:En|Fr|De|Es|It|Nl|Pt|Sv))*\)/i.test(tagBlob)) {
+    // Multi-language European releases like (En,Fr,De,Es,It) or (De)
+    region = /\(De\)/i.test(tagBlob) ? 'Germany' : 'Europe';
+  } else if (/\((?:F|S|I|NL|SE)\)/i.test(tagBlob)) {
+    region = 'Europe';
+  } else if (/[-_\s](?:Germany|German|Deutsch|GER)\b/i.test(base)) {
+    region = 'Germany';
+  } else if (/[-_\s](?:Europe|EUR)\b/i.test(base)) {
+    region = 'Europe';
+  } else if (/[-_\s](?:USA|NTSC-U)\b/i.test(base)) {
+    region = 'USA';
+  } else if (/[-_\s](?:Japan|JPN|NTSC-J)\b/i.test(base)) {
+    region = 'Japan';
+  } else if (/\bWorld\b/i.test(base)) {
     region = 'World';
   } else {
     // Default region based on platform typical geography
@@ -566,23 +748,30 @@ export function parseRomFilename(
   if (discInfo) {
     workingBase = workingBase.replace(discInfo.rawMatch, ' ');
   }
-  // Also strip any standalone disc words from the canonical title
-  workingBase = workingBase.replace(/\b(Disk|Disc|Disque|Side|Face)\s*[0-9A-Za-z]+\b/gi, ' ');
+  // Also strip any standalone disc markers (digits or single letter A-D only, never real title words!)
+  workingBase = workingBase.replace(/\b(Disk|Disc|Disque|Side|Face)\s*(?:\d+|[A-D]\b)\b/gi, ' ');
   workingBase = workingBase.replace(/\bCD\s*\d+\b/gi, ' ');
 
   let cleanTitle = workingBase
     .replace(/^\d{3,5}\s*-\s*/, '') // Remove scene numbering (e.g., "0042 - ")
     .replace(/\[.*?\]/g, '') // Remove [!] [b1] [h]
-    .replace(/\(.*?\)/g, '') // Remove (USA) (Rev 1)
+    .replace(/\(.*?\)/g, '') // Remove (USA) (Rev 1) (1) (2) (Copy)
+    .replace(/\s*[-_]\s*(?:copy|kopie)(?:\s*\d+)?\s*$/i, '') // Remove trailing "- Copy" / "- Kopie"
+    .replace(/\s+(?:copy|kopie)\s*\d*\s*$/i, '') // Remove trailing " Copy" / " Kopie 2"
+    .replace(/\s*[-_]\s*(?:germany|german|deutsch|europe|usa|japan|world)\s*$/i, '') // Remove trailing unbracketed region tags
     .replace(/\b(4CPC|4C64|4AMIGA)\b/i, '') // Remove platform suffixes like 4CPC
-    .replace(/[_.-]+/g, ' ') // Replace underscores and dots with space
+    .replace(/[_.:]+/g, ' ') // Replace underscores, dots, and colons with space
+    .replace(/\s*-\s*$/g, '') // Remove dangling trailing dash
+    .replace(/\s*-\s+/g, ' - ') // Normalize spaced dash
+    .replace(/\s{2,}/g, ' ')
     .trim();
 
-  // Normalize multiple spaces
-  cleanTitle = cleanTitle.replace(/\s{2,}/g, ' ').trim();
-
-  // Detect Arcade / MAME ROMs: Filenames MUST remain identical for emulators
-  const isArcadeRom = isArcadePlatform(platform) || (ext.toLowerCase() === '.zip' && getArcadeTitle(base) !== null);
+  // Detect Arcade / MAME ROMs: Filenames MUST remain identical for emulators.
+  // Only match generic .zip shortnames against MAME DB when platform is OTHER or already an arcade platform,
+  // so Amiga/C64/DOS zips like "commando.zip" or "lemmings.zip" are never mislabeled as Arcade!
+  const isArcadeRom =
+    isArcadePlatform(platform) ||
+    (platform === 'OTHER' && ext.toLowerCase() === '.zip' && getArcadeTitle(base) !== null);
   const arcadeTitle = isArcadeRom ? getArcadeTitle(base) : null;
   if (arcadeTitle) {
     cleanTitle = arcadeTitle;
@@ -742,8 +931,21 @@ export function calculateRomQualityScore(
     }
   }
 
+  // Penalize obvious duplicate copy markers like "Name (1)", "Name (2)", "Name - Copy", "Name - Kopie"
+  if (/\(\s*\d{1,2}\s*\)|\s*[-_\s]\s*(?:copy|kopie)(?:\s*\d+)?(?=\.[^.]+$|\s|\(|$)/i.test(rom.filename)) {
+    score -= 30;
+  }
+
+  // Prefer modern compressed single-file disc formats over loose archives
+  const extLower = (rom.extension || '').toLowerCase();
+  if (extLower === '.chd' || extLower === '.rvz' || extLower === '.pbp') score += 8;
+  else if (extLower === '.iso' || extLower === '.cso' || extLower === '.gcm') score += 5;
+  else if (extLower === '.bin' || extLower === '.img') score += 3;
+  else if (extLower === '.7z') score += 1;
+  else if (extLower === '.zip') score -= 1;
+
   // Clean filename bonus
-  if (rom.isCleanNamed) score += 10;
+  if (rom.isCleanNamed) score += 6;
 
   return score;
 }

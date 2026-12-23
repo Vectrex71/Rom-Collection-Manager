@@ -334,6 +334,8 @@ export const PLATFORMS: PlatformMetadata[] = [
     shortCode: 'C64',
     extensions: ['.d64', '.t64', '.prg', '.crt', '.tap', '.g64'],
     targetFolder: 'Commodore C64',
+    batoceraFolder: 'c64',
+    folderAliases: ['c64', 'commodore 64', 'commodore_64', 'commodore c64'],
     accentColor: 'text-amber-700',
     badgeBg: 'bg-amber-50 border-amber-200 text-amber-800',
   },
@@ -341,8 +343,10 @@ export const PLATFORMS: PlatformMetadata[] = [
     id: 'AMIGA',
     name: 'Commodore Amiga',
     shortCode: 'AMIGA',
-    extensions: ['.adf', '.ipf', '.dms', '.lha', '.hdf', '.adz', '.whd', '.lzh', '.uae', '.rp9', '.hdz'],
+    extensions: ['.adf', '.ipf', '.dms', '.lha', '.hdf', '.adz', '.whd', '.lzh', '.uae', '.rp9', '.hdz', '.scp', '.ctr'],
     targetFolder: 'Commodore Amiga',
+    batoceraFolder: 'amiga',
+    folderAliases: ['amiga', 'amiga500', 'amiga 500', 'amiga1200', 'amiga 1200', 'amiga2000', 'amiga4000', 'commodore amiga', 'commodore_amiga'],
     accentColor: 'text-indigo-700',
     badgeBg: 'bg-indigo-50 border-indigo-200 text-indigo-800',
   },
@@ -352,6 +356,8 @@ export const PLATFORMS: PlatformMetadata[] = [
     shortCode: 'CD32',
     extensions: ['.cue', '.chd', '.iso'],
     targetFolder: 'Commodore Amiga CD32',
+    batoceraFolder: 'amigacd32',
+    folderAliases: ['amigacd32', 'amiga cd32', 'cd32', 'commodore amiga cd32'],
     accentColor: 'text-indigo-800',
     badgeBg: 'bg-indigo-50 border-indigo-200 text-indigo-900',
   },
@@ -361,6 +367,8 @@ export const PLATFORMS: PlatformMetadata[] = [
     shortCode: 'CDTV',
     extensions: ['.cue', '.chd', '.iso'],
     targetFolder: 'Commodore CDTV',
+    batoceraFolder: 'amigacdtv',
+    folderAliases: ['amigacdtv', 'cdtv', 'commodore cdtv'],
     accentColor: 'text-indigo-900',
     badgeBg: 'bg-indigo-100 border-indigo-300 text-indigo-950',
   },
@@ -1739,6 +1747,23 @@ export function getPlatformByExtension(ext: string): PlatformCode {
     return 'OTHER';
   }
 
+  // Preferred defaults for shared extensions where an earlier entry in PLATFORMS would otherwise misclassify them
+  const PREFERRED_EXTENSION_DEFAULTS: Record<string, PlatformCode> = {
+    '.adf': 'AMIGA',
+    '.hdf': 'AMIGA',
+    '.d64': 'C64',
+    '.t64': 'C64',
+    '.prg': 'C64',
+    '.crt': 'C64',
+    '.cdi': 'DREAMCAST',
+    '.pbp': 'PS1',
+    '.rvz': 'GAMECUBE',
+    '.cso': 'PSP',
+  };
+  if (PREFERRED_EXTENSION_DEFAULTS[normalized]) {
+    return PREFERRED_EXTENSION_DEFAULTS[normalized];
+  }
+
   for (const plat of PLATFORMS) {
     if (plat.extensions.includes(normalized)) {
       return plat.id;
@@ -1755,10 +1780,17 @@ export function getPlatformByFolder(folderName: string): PlatformCode | undefine
   if (!folderName) return undefined;
   const lower = folderName.toLowerCase().trim();
   for (const plat of PLATFORMS) {
+    if (plat.id === 'OTHER') continue;
     if (plat.batoceraFolder && plat.batoceraFolder.toLowerCase() === lower) {
       return plat.id;
     }
     if (plat.targetFolder && plat.targetFolder.toLowerCase() === lower) {
+      return plat.id;
+    }
+    if (plat.shortCode && plat.shortCode.toLowerCase() === lower) {
+      return plat.id;
+    }
+    if (plat.id.toLowerCase() === lower) {
       return plat.id;
     }
     if (plat.folderAliases && plat.folderAliases.some((alias) => alias.toLowerCase() === lower)) {

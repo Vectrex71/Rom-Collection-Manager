@@ -1,5 +1,11 @@
 import { DuplicateGroup, PlatformCode, RomFile, RegionPreference } from '../types';
-import { calculateRomQualityScore, parseRomFilename } from './romParser';
+import {
+  calculateRomQualityScore,
+  parseRomFilename,
+  isNonRomDescriptorOrAsset,
+  normalizeDuplicateKey,
+} from './romParser';
+import { getPlatformByFolder } from '../data/platformsData';
 
 export interface ScanProgress {
   scannedCount: number;
@@ -87,10 +93,11 @@ export async function scanDirectoryHandle(
     for (const item of batch) {
       const hash = computeFileHash(item.file);
       const parsed = parseRomFilename(item.file.name, item.path, rootFolderName);
+      const dotIdx = item.file.name.lastIndexOf('.');
       const rom: RomFile = {
         id: `${item.path}_${item.file.size}_${item.file.lastModified}`,
         filename: item.file.name,
-        extension: item.file.name.slice(item.file.name.lastIndexOf('.')),
+        extension: dotIdx !== -1 ? item.file.name.slice(dotIdx) : '',
         originalPath: item.path,
         size: item.file.size,
         lastModified: item.file.lastModified,
@@ -136,7 +143,8 @@ export async function scanDirectoryHandle(
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
 
-  return analyzeDuplicateGroups(romFiles);
+  const inferred = applySingleSystemFolderInference(romFiles, rootFolderName);
+  return analyzeDuplicateGroups(inferred);
 }
 
 /**
@@ -179,10 +187,11 @@ export async function scanFileList(
       const path = (file as any).webkitRelativePath || file.name;
       const hash = computeFileHash(file);
       const parsed = parseRomFilename(file.name, path, rootFolderName);
+      const fileDotIdx = file.name.lastIndexOf('.');
       const rom: RomFile = {
         id: `${path}_${file.size}_${file.lastModified}`,
         filename: file.name,
-        extension: file.name.slice(file.name.lastIndexOf('.')),
+        extension: fileDotIdx !== -1 ? file.name.slice(fileDotIdx) : '',
         originalPath: path,
         size: file.size,
         lastModified: file.lastModified,
@@ -226,7 +235,185 @@ export async function scanFileList(
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
 
-  return analyzeDuplicateGroups(romFiles);
+  const inferred = applySingleSystemFolderInference(romFiles, rootFolderName);
+  return analyzeDuplicateGroups(inferred);
+}
+
+const GENERIC_ROM_FOLDER_NAMES = new Set([
+  'roms',
+  'rom',
+  'games',
+  'game',
+  'spiele',
+  'spiel',
+  'isos',
+  'iso',
+  'images',
+  'image',
+  'discs',
+  'disc',
+  'disks',
+  'disk',
+  'floppies',
+  'floppy',
+  'adf',
+  'chd',
+  'collection',
+  'sammlung',
+]);
+
+/**
+ * Detects when the user opened a single-system folder directly — especially a generic
+ * subfolder like "amiga/Roms/" where the Browser File System Access API only exposes
+ * the leaf name "Roms" (never the parent "amiga").
+ *
+ * When a single dominant platform is found (and no multi-system subfolder layout exists):
+ * 1. Upgrades unrecognized non-junk archives (.zip, .7z, .rar, .bin, .iso, etc.) from
+ *    'OTHER' to the dominant platform so multi-disk .m3u detection finds them!
+ * 2. Sets targetFolder to rootFolderName so NO nested "Commodore Amiga/" or "Misc/"
+ *    subfolders are ever created inside the opened "Roms/" directory.
+ */
+export function applySingleSystemFolderInference(
+  romFiles: RomFile[],
+  rootFolderName?: string | null
+): RomFile[] {
+  if (romFiles.length === 0) return romFiles;
+
+  const trimmedRoot = (rootFolderName || '').trim();
+  const rootPlatform = trimmedRoot ? getPlatformByFolder(trimmedRoot) : undefined;
+  const isGenericRoot = Boolean(trimmedRoot) && GENERIC_ROM_FOLDER_NAMES.has(trimmedRoot.toLowerCase());
+
+  // Count non-junk, non-asset ROMs by detected platform (excluding OTHER)
+  const platformCounts = new Map<PlatformCode, number>();
+  const subfolderPlatforms = new Set<PlatformCode>();
+  let totalRecognized = 0;
+
+  for (const rom of romFiles) {
+    if (rom.isJunk || isNonRomDescriptorOrAsset(rom.filename)) continue;
+
+    if (rom.platform !== 'OTHER') {
+      platformCounts.set(rom.platform, (platformCounts.get(rom.platform) || 0) + 1);
+      totalRecognized++;
+    }
+
+    // Track distinct known platform subfolders directly under root (multi-system layout guard)
+    const relParts = (rom.originalPath || '').replace(/\\/g, '/').split('/').filter(Boolean);
+    if (relParts.length > 1) {
+      const topSubPlat = getPlatformByFolder(relParts[0]);
+      if (topSubPlat && topSubPlat !== 'OTHER') {
+        subfolderPlatforms.add(topSubPlat);
+      }
+    }
+  }
+
+  // Track distinct known platform subfolders directly under root (multi-system layout guard)
+  let hasRootLevelRecognized = false;
+  let hasMiscSubfolder = false;
+  for (const rom of romFiles) {
+    if (rom.isJunk || isNonRomDescriptorOrAsset(rom.filename)) continue;
+    const relParts = (rom.originalPath || '').replace(/\\/g, '/').split('/').filter(Boolean);
+    if (relParts.length === 1 && rom.platform !== 'OTHER') {
+      hasRootLevelRecognized = true;
+    } else if (relParts.length > 1 && relParts[0].toLowerCase() === 'misc') {
+      hasMiscSubfolder = true;
+    }
+  }
+
+  // Multi-system layout guard: never flatten a root containing 2+ distinct console subfolders,
+  // or a root that cleanly holds a single platform subfolder (e.g. "ROMs/SNES/Mario.sfc" + "loose.zip")
+  if (subfolderPlatforms.size >= 2) {
+    return romFiles;
+  }
+  if (subfolderPlatforms.size === 1 && !rootPlatform && !hasRootLevelRecognized && !hasMiscSubfolder) {
+    return romFiles;
+  }
+
+  // Case 1: Only unknown/archive files inside a generic "Roms/" folder — keep them flat, don't invent "Misc/"
+  if (totalRecognized === 0) {
+    if (isGenericRoot && trimmedRoot) {
+      return romFiles.map((rom) =>
+        rom.isJunk ? rom : { ...rom, targetFolder: trimmedRoot }
+      );
+    }
+    return romFiles;
+  }
+
+  // Determine dominant platform
+  const sorted = [...platformCounts.entries()].sort((a, b) => b[1] - a[1]);
+  const [dominantPlatform, dominantCount] = sorted[0];
+  const secondCount = sorted.length > 1 ? sorted[1][1] : 0;
+  const dominanceRatio = dominantCount / totalRecognized;
+
+  // Require clear single-system dominance (no real multi-system mix)
+  const isMultiSystemMix =
+    sorted.length >= 2 && (dominanceRatio < 0.85 || secondCount >= Math.max(3, Math.ceil(totalRecognized * 0.1)));
+  if (isMultiSystemMix) {
+    return romFiles;
+  }
+
+  // If the user opened a named platform folder (e.g. "amiga"), it already matches that system
+  // — also apply inference for generic "Roms/" folders or single-platform folders where files sit flat
+  const shouldKeepFlatInRoot = Boolean(trimmedRoot) && (isGenericRoot || rootPlatform === dominantPlatform || dominanceRatio === 1);
+  if (!shouldKeepFlatInRoot) {
+    return romFiles;
+  }
+
+  const GENERIC_CONTAINER_EXTS = new Set([
+    '.zip', '.7z', '.rar', '.bin', '.iso', '.cue', '.chd', '.img', '.tar', '.gz',
+  ]);
+
+  return romFiles.map((rom) => {
+    if (rom.isJunk) return rom;
+
+    // Non-ROM descriptors/assets keep their metadata, just point targetFolder to root so they never move to Misc/
+    if (isNonRomDescriptorOrAsset(rom.filename)) {
+      return {
+        ...rom,
+        platform: rom.platform === 'OTHER' ? dominantPlatform : rom.platform,
+        targetFolder: trimmedRoot,
+      };
+    }
+
+    // Upgrade unrecognized archives AND stray minority generic-container files (.zip/.7z/.rar/etc.)
+    // in a clearly dominant single-system folder to the dominant platform!
+    const extLower = (rom.extension || '').toLowerCase();
+    const shouldReassignToDominant =
+      rom.platform === 'OTHER' ||
+      (rom.platform !== dominantPlatform && GENERIC_CONTAINER_EXTS.has(extLower));
+
+    if (shouldReassignToDominant) {
+      const reparsed = parseRomFilename(rom.filename, rom.originalPath, trimmedRoot, dominantPlatform);
+      return {
+        ...rom,
+        platform: reparsed.platform,
+        canonicalTitle: reparsed.canonicalTitle,
+        cleanFilename: reparsed.cleanFilename,
+        targetFolder: trimmedRoot,
+        genres: reparsed.genres,
+        region: reparsed.region,
+        versionOrRevision: reparsed.versionOrRevision,
+        discInfo: reparsed.discInfo,
+        isMultiDisc: reparsed.isMultiDisc,
+        isBadDump: reparsed.isBadDump,
+        isHackOrTranslation: reparsed.isHackOrTranslation,
+        isVerifiedGood: reparsed.isVerifiedGood,
+        isArcadeRom: reparsed.isArcadeRom,
+        isTop200: reparsed.isTop200,
+        top200Rank: reparsed.top200Rank,
+        isCleanNamed: rom.filename === reparsed.cleanFilename,
+      };
+    }
+
+    // Keep dominant platform ROMs flat inside the opened single-system root folder
+    if (rom.platform === dominantPlatform) {
+      return {
+        ...rom,
+        targetFolder: trimmedRoot,
+      };
+    }
+
+    return rom;
+  });
 }
 
 /**
@@ -238,61 +425,87 @@ export function analyzeDuplicateGroups(
   romFiles: RomFile[],
   regionPref: RegionPreference = 'europe_first'
 ): RomFile[] {
-  // 1. Group by exact hash
+  // Always reset previous duplicate flags so deleted/renamed ROMs never keep stale badges!
+  const updatedRoms = romFiles.map((r) => ({
+    ...r,
+    isDuplicate: false,
+    duplicateGroupId: undefined,
+    isExactHashDuplicate: false,
+    recommendedAction: (r.isJunk ? 'delete' : 'keep') as 'keep' | 'delete',
+  }));
+  const byId = new Map<string, RomFile>();
+  for (const r of updatedRoms) {
+    byId.set(r.id, r);
+  }
+
+  // Only actual game ROMs participate in duplicate detection.
+  // Playlists (.m3u), cue sheets (.cue), covers (.png/.jpg), saves (.srm/.sav), and docs (.txt/.nfo) are excluded!
+  const eligibleRoms = updatedRoms.filter(
+    (rom) => !rom.isJunk && !isNonRomDescriptorOrAsset(rom.filename)
+  );
+
+  // 1. Group by exact fingerprint hash
   const hashBuckets = new Map<string, RomFile[]>();
-  for (const rom of romFiles) {
-    if (rom.isJunk) continue;
+  for (const rom of eligibleRoms) {
+    if (!rom.hash || rom.hash === 'empty_0') continue;
     const bucket = hashBuckets.get(rom.hash) || [];
     bucket.push(rom);
     hashBuckets.set(rom.hash, bucket);
   }
 
-    // 2. Group by canonical title + platform + edition + disc
-    // Multi-disc titles with different disc numbers get their own unique bucket!
-    // Translations and Romhacks get their own unique bucket so they are NEVER purged as duplicates of vanilla releases!
-    const titleBuckets = new Map<string, RomFile[]>();
-    for (const rom of romFiles) {
-      if (rom.isJunk) continue;
-      const discPart = rom.discInfo ? `_disc_${rom.discInfo.discLabel.toLowerCase().trim()}` : '';
-
-      let editionPart = '';
-      if (rom.editionType === 'translation') {
-        editionPart = `_trans_${rom.translationLanguage?.toLowerCase() || 'other'}`;
-      } else if (rom.editionType === 'romhack') {
-        editionPart = `_hack_${(rom.hackDetails || rom.filename).toLowerCase()}`;
-      } else if (rom.editionType === 'homebrew') {
-        editionPart = `_homebrew`;
-      } else if (rom.editionType === 'prototype') {
-        editionPart = `_proto`;
-      }
-
-      const key = `${rom.platform}_${rom.canonicalTitle.toLowerCase().trim()}${editionPart}${discPart}`;
-      const bucket = titleBuckets.get(key) || [];
-      bucket.push(rom);
-      titleBuckets.set(key, bucket);
+  // 2. Group by platform + normalized canonical title + edition + disc number
+  // - Multi-disc games with DIFFERENT disc numbers stay strictly separated!
+  // - Same disc labelled "(Disk 1)" vs "(Disc 1)" DO match as duplicates!
+  // - Fan-translations, Romhacks, Homebrews, Prototypes keep their own bucket so they are never purged!
+  const titleBuckets = new Map<string, RomFile[]>();
+  for (const rom of eligibleRoms) {
+    let discPart = '';
+    if (rom.discInfo) {
+      const kind = /side|face/i.test(rom.discInfo.discLabel) ? 'side' : 'disc';
+      discPart = `_${kind}_${rom.discInfo.discNumber}`;
     }
 
-  // Assign duplicates
-  const updatedRoms = romFiles.map((r) => ({ ...r }));
+    let editionPart = '';
+    if (rom.editionType === 'translation') {
+      editionPart = `_trans_${(rom.translationLanguage || 'other').toLowerCase()}`;
+    } else if (rom.editionType === 'romhack') {
+      editionPart = `_hack_${normalizeDuplicateKey(rom.hackDetails || rom.filename) || rom.filename.toLowerCase()}`;
+    } else if (rom.editionType === 'homebrew') {
+      editionPart = `_homebrew`;
+    } else if (rom.editionType === 'prototype') {
+      editionPart = `_proto`;
+    }
+
+    const titleKey = normalizeDuplicateKey(rom.canonicalTitle) || rom.canonicalTitle.toLowerCase().trim();
+    if (!titleKey) continue;
+
+    const key = `${rom.platform}_${titleKey}${editionPart}${discPart}`;
+    const bucket = titleBuckets.get(key) || [];
+    bucket.push(rom);
+    titleBuckets.set(key, bucket);
+  }
+
+  const pickBestRom = (group: RomFile[]): RomFile => {
+    let bestRom = group[0];
+    let bestScore = calculateRomQualityScore(bestRom, regionPref);
+    for (let i = 1; i < group.length; i++) {
+      const score = calculateRomQualityScore(group[i], regionPref);
+      if (score > bestScore) {
+        bestScore = score;
+        bestRom = group[i];
+      }
+    }
+    return bestRom;
+  };
 
   // Mark exact hash duplicates
   for (const [hash, group] of hashBuckets.entries()) {
     if (group.length > 1) {
       const groupId = `hash_${hash.slice(0, 12)}`;
-      // Find best version to keep
-      let bestRom = group[0];
-      let bestScore = calculateRomQualityScore(bestRom, regionPref);
-
-      for (let i = 1; i < group.length; i++) {
-        const score = calculateRomQualityScore(group[i], regionPref);
-        if (score > bestScore) {
-          bestScore = score;
-          bestRom = group[i];
-        }
-      }
+      const bestRom = pickBestRom(group);
 
       for (const item of group) {
-        const target = updatedRoms.find((r) => r.id === item.id);
+        const target = byId.get(item.id);
         if (target) {
           target.isDuplicate = true;
           target.duplicateGroupId = groupId;
@@ -303,23 +516,14 @@ export function analyzeDuplicateGroups(
     }
   }
 
-  // Mark title/platform revision duplicates (if not already exact hash duplicate)
+  // Mark title/platform/region/copy duplicates (merge non-hash clones cleanly)
   for (const [key, group] of titleBuckets.entries()) {
     if (group.length > 1) {
       const groupId = `title_${key}`;
-      let bestRom = group[0];
-      let bestScore = calculateRomQualityScore(bestRom, regionPref);
-
-      for (let i = 1; i < group.length; i++) {
-        const score = calculateRomQualityScore(group[i], regionPref);
-        if (score > bestScore) {
-          bestScore = score;
-          bestRom = group[i];
-        }
-      }
+      const bestRom = pickBestRom(group);
 
       for (const item of group) {
-        const target = updatedRoms.find((r) => r.id === item.id);
+        const target = byId.get(item.id);
         if (target && !target.isDuplicate) {
           target.isDuplicate = true;
           target.duplicateGroupId = groupId;
@@ -334,7 +538,8 @@ export function analyzeDuplicateGroups(
 }
 
 /**
- * Extracts distinct duplicate groups from ROM list
+ * Extracts distinct duplicate groups from ROM list.
+ * Respects any manual "keep" selection stored in recommendedAction.
  */
 export function extractDuplicateGroups(
   romFiles: RomFile[],
@@ -344,7 +549,7 @@ export function extractDuplicateGroups(
   const groupsMap = new Map<string, RomFile[]>();
 
   for (const rom of romFiles) {
-    if (rom.isDuplicate && rom.duplicateGroupId) {
+    if (rom.isDuplicate && rom.duplicateGroupId && !isNonRomDescriptorOrAsset(rom.filename)) {
       const group = groupsMap.get(rom.duplicateGroupId) || [];
       group.push(rom);
       groupsMap.set(rom.duplicateGroupId, group);
@@ -357,24 +562,29 @@ export function extractDuplicateGroups(
     if (files.length <= 1) continue;
 
     const isExact = files.every((f) => f.hash === files[0].hash);
-    let best = files[0];
-    let bestScore = calculateRomQualityScore(best, regionPref);
 
-    for (let i = 1; i < files.length; i++) {
-      const score = calculateRomQualityScore(files[i], regionPref);
-      if (score > bestScore) {
-        bestScore = score;
-        best = files[i];
+    // Respect explicit single manual "keep" selection if present
+    const manualKeeps = files.filter((f) => f.recommendedAction === 'keep');
+    let best = manualKeeps.length === 1 ? manualKeeps[0] : files[0];
+
+    if (manualKeeps.length !== 1) {
+      let bestScore = calculateRomQualityScore(best, regionPref);
+      for (let i = 1; i < files.length; i++) {
+        const score = calculateRomQualityScore(files[i], regionPref);
+        if (score > bestScore) {
+          bestScore = score;
+          best = files[i];
+        }
       }
     }
 
     const reason = isExact
       ? language === 'de'
-        ? '100% identische Bit-Kopie (gleicher SHA-256 Hash). Duplikat kann gefahrlos gelöscht werden.'
-        : '100% identical bit copy (same SHA-256 hash). Safe to delete duplicate.'
+        ? '100% identische Kopie. Duplikat kann gefahrlos gelöscht werden.'
+        : '100% identical copy. Safe to delete duplicate.'
       : language === 'de'
-      ? 'Mehrere Versionen/Regionen desselben Spiels gefunden. Die sauberste, aktuellste Version wird zum Behalten empfohlen.'
-      : 'Multiple versions/regions of the same game found. The cleanest, most recent version is recommended to keep.';
+      ? 'Mehrere Versionen/Regionen oder Kopien desselben Spiels gefunden. Die beste Version bleibt erhalten.'
+      : 'Multiple versions, regions, or copies of the same game found. The best version is kept.';
 
     result.push({
       id: groupId,
@@ -439,6 +649,160 @@ export async function moveRomToDeletedFolderDirect(
 export interface DirectFileMoveResult {
   fileHandle: any;
   parentDirHandle: any;
+  /** Actual relative folder path from rootDirectoryHandle (preserves existing folder casing). */
+  actualFolder?: string;
+}
+
+/**
+ * Checks whether two folder names refer to the exact same platform (case-insensitive),
+ * e.g. "amiga" === "Commodore Amiga", "snes" === "Super Nintendo", "3do" === "3DO".
+ */
+function foldersMatchSamePlatform(folderA: string, folderB: string): boolean {
+  const a = (folderA || '').trim().toLowerCase();
+  const b = (folderB || '').trim().toLowerCase();
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const platA = getPlatformByFolder(a);
+  const platB = getPlatformByFolder(b);
+  return Boolean(platA && platB && platA === platB);
+}
+
+/**
+ * Checks whether a ROM's relative path is already inside its targetFolder (case-insensitive
+ * and platform-alias aware), including nested game subfolders (e.g. "3DO/Shockwave 2/Disc 1.chd").
+ * Also returns true when the opened root folder itself matches targetFolder or its platform
+ * (prevents "3DO/3do/" AND "amiga/Commodore Amiga/").
+ */
+export function isPathInTargetFolder(
+  originalPath: string,
+  targetFolder?: string | null,
+  rootFolderName?: string | null
+): boolean {
+  const normalizedTarget = (targetFolder || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').toLowerCase();
+  if (!normalizedTarget) return true;
+
+  const normalizedPath = (originalPath || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').toLowerCase();
+  if (normalizedPath.startsWith(`${normalizedTarget}/`)) {
+    return true;
+  }
+
+  // Platform-alias match on the path's leading directory segment (e.g. "amiga/Game.adf" vs "Commodore Amiga")
+  const pathParts = normalizedPath.split('/').filter(Boolean);
+  const targetParts = normalizedTarget.split('/').filter(Boolean);
+  if (pathParts.length > 1 && targetParts.length === 1 && foldersMatchSamePlatform(pathParts[0], targetParts[0])) {
+    return true;
+  }
+
+  // User opened the system folder directly (e.g. rootFolderName="3DO" or "amiga")
+  if (rootFolderName) {
+    const normalizedRoot = rootFolderName.trim().toLowerCase();
+    const firstTargetSeg = targetParts[0];
+    if (normalizedRoot && (normalizedRoot === normalizedTarget || (targetParts.length === 1 && foldersMatchSamePlatform(normalizedRoot, normalizedTarget)))) {
+      return true;
+    }
+    if (
+      normalizedRoot &&
+      firstTargetSeg &&
+      foldersMatchSamePlatform(normalizedRoot, firstTargetSeg) &&
+      targetParts.length > 1
+    ) {
+      const rest = targetParts.slice(1).join('/');
+      if (normalizedPath.startsWith(`${rest}/`)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Returns the directory part of a relative file path (normalized forward slashes, no trailing slash).
+ */
+export function getParentFolderPath(filePath: string): string {
+  const clean = (filePath || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  const idx = clean.lastIndexOf('/');
+  return idx === -1 ? '' : clean.slice(0, idx);
+}
+
+/**
+ * Strips a leading target segment if it matches rootDirectoryHandle.name (case-insensitive
+ * or platform-alias aware), preventing nested duplicate folders like "3DO/3do/" or "amiga/Commodore Amiga/".
+ */
+export function resolveRelativeTargetFolder(
+  targetFolder: string,
+  rootFolderName?: string | null
+): string {
+  const parts = (targetFolder || '').replace(/\\/g, '/').split('/').filter(Boolean);
+  if (parts.length > 0 && rootFolderName) {
+    if (foldersMatchSamePlatform(parts[0], rootFolderName)) {
+      parts.shift();
+    }
+  }
+  return parts.join('/');
+}
+
+/**
+ * Finds an existing direct child directory matching desiredName (exact match first, then case-insensitive).
+ */
+export async function resolveExistingChildDir(
+  parentDir: any,
+  desiredName: string
+): Promise<{ name: string; handle: any } | null> {
+  if (!parentDir || !desiredName) return null;
+
+  // Fast exact match
+  try {
+    const exact = await parentDir.getDirectoryHandle(desiredName, { create: false });
+    return { name: exact.name || desiredName, handle: exact };
+  } catch {
+    // Fall through to case-insensitive scan
+  }
+
+  const lowerDesired = desiredName.toLowerCase();
+  if (typeof parentDir.entries === 'function') {
+    try {
+      for await (const [entryName, handle] of parentDir.entries()) {
+        if (handle.kind === 'directory' && entryName.toLowerCase() === lowerDesired) {
+          return { name: entryName, handle };
+        }
+      }
+    } catch {
+      // ignore iteration errors
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Safely compares two FileSystemHandles without throwing on virtual/cloud drives
+ * (e.g. ChromeOS, Google Drive, stale handles). Returns false if unsupported or on error.
+ */
+export async function safeIsSameEntry(a: any, b: any): Promise<boolean> {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (typeof a.isSameEntry !== 'function') return false;
+  try {
+    return Boolean(await a.isSameEntry(b));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Gets an existing child directory matching case-insensitively (e.g. reuses "3DO" for "3do"),
+ * or creates desiredName only if no matching directory exists yet.
+ */
+export async function getOrCreateDirCaseInsensitive(
+  parentDir: any,
+  desiredName: string
+): Promise<{ name: string; handle: any }> {
+  const existing = await resolveExistingChildDir(parentDir, desiredName);
+  if (existing) return existing;
+
+  const created = await parentDir.getDirectoryHandle(desiredName, { create: true });
+  return { name: created.name || desiredName, handle: created };
 }
 
 /**
@@ -448,6 +812,15 @@ export async function renameRomInPlaceDirect(
   rom: RomFile,
   newFilename: string
 ): Promise<DirectFileMoveResult | null> {
+  const currentFolder = getParentFolderPath(rom.originalPath);
+  if (rom.filename === newFilename) {
+    return {
+      fileHandle: rom.fileHandle,
+      parentDirHandle: rom.parentDirHandle,
+      actualFolder: currentFolder,
+    };
+  }
+
   if (rom.fileHandle) {
     if (typeof rom.fileHandle.move === 'function') {
       await rom.fileHandle.move(newFilename);
@@ -462,6 +835,7 @@ export async function renameRomInPlaceDirect(
       return {
         fileHandle: updatedHandle,
         parentDirHandle: rom.parentDirHandle,
+        actualFolder: currentFolder,
       };
     }
 
@@ -472,7 +846,13 @@ export async function renameRomInPlaceDirect(
       await writable.write(await file.arrayBuffer());
       await writable.close();
 
-      await rom.parentDirHandle.removeEntry(rom.filename);
+      // Guard against case-insensitive filesystems deleting the newly written file on case-only renames
+      if (
+        rom.filename.toLowerCase() !== newFilename.toLowerCase() &&
+        !(await safeIsSameEntry(rom.fileHandle, newFileHandle))
+      ) {
+        await rom.parentDirHandle.removeEntry(rom.filename);
+      }
 
       // Also rename any matching cover image in the same folder or covers/ subfolder
       const oldBase = rom.filename.replace(/\.[a-z0-9]+$/i, '');
@@ -518,6 +898,7 @@ export async function renameRomInPlaceDirect(
       return {
         fileHandle: newFileHandle,
         parentDirHandle: rom.parentDirHandle,
+        actualFolder: currentFolder,
       };
     }
   }
@@ -525,7 +906,8 @@ export async function renameRomInPlaceDirect(
 }
 
 /**
- * Renames or moves a file into a target folder using FileSystemAccessAPI and returns updated handles
+ * Renames or moves a file into a target folder using FileSystemAccessAPI and returns updated handles.
+ * Reuses existing directories case-insensitively and never nests a platform folder inside itself (e.g. 3DO/3do/).
  */
 export async function moveOrRenameRomDirect(
   rom: RomFile,
@@ -533,13 +915,11 @@ export async function moveOrRenameRomDirect(
   targetFolder: string,
   newFilename: string
 ): Promise<DirectFileMoveResult | null> {
-  const currentFolder = rom.originalPath.includes('/')
-    ? rom.originalPath.slice(0, rom.originalPath.lastIndexOf('/')).replace(/^\/+|\/+$/g, '')
-    : '';
-  const normalizedTarget = (targetFolder || '').replace(/^\/+|\/+$/g, '');
+  const currentFolder = getParentFolderPath(rom.originalPath);
+  const resolvedTarget = resolveRelativeTargetFolder(targetFolder, rootDirectoryHandle?.name);
 
-  // In-place rename only if source and destination folder are identical
-  if (normalizedTarget === currentFolder) {
+  // In-place rename only if source and destination folder are identical (case-insensitive)
+  if (resolvedTarget.toLowerCase() === currentFolder.toLowerCase()) {
     return renameRomInPlaceDirect(rom, newFilename);
   }
 
@@ -547,11 +927,20 @@ export async function moveOrRenameRomDirect(
     throw new Error('Kein Root-Ordner Handle vorhanden.');
   }
 
-  // Get or create target directory (empty normalizedTarget = rootDirectoryHandle)
+  // Get or create target directory (empty resolvedTarget = rootDirectoryHandle)
   let targetDirHandle = rootDirectoryHandle;
-  const parts = normalizedTarget.split('/').filter(Boolean);
+  const actualParts: string[] = [];
+  const parts = resolvedTarget.split('/').filter(Boolean);
   for (const part of parts) {
-    targetDirHandle = await targetDirHandle.getDirectoryHandle(part, { create: true });
+    const resolved = await getOrCreateDirCaseInsensitive(targetDirHandle, part);
+    targetDirHandle = resolved.handle;
+    actualParts.push(resolved.name);
+  }
+  const actualFolder = actualParts.join('/');
+
+  // Double-check actual directory identity on disk to prevent self-overwrites/copies
+  if (await safeIsSameEntry(rom.parentDirHandle, targetDirHandle)) {
+    return renameRomInPlaceDirect(rom, newFilename);
   }
 
   if (rom.fileHandle) {
@@ -567,6 +956,7 @@ export async function moveOrRenameRomDirect(
       return {
         fileHandle: updatedHandle,
         parentDirHandle: targetDirHandle,
+        actualFolder,
       };
     }
 
@@ -577,8 +967,8 @@ export async function moveOrRenameRomDirect(
     await writable.write(await file.arrayBuffer());
     await writable.close();
 
-    // Remove source file
-    if (rom.parentDirHandle) {
+    // Remove source file ONLY when target is confirmed to be a distinct entry
+    if (rom.parentDirHandle && !(await safeIsSameEntry(rom.fileHandle, newFileHandle))) {
       await rom.parentDirHandle.removeEntry(rom.filename);
     }
 
@@ -608,6 +998,7 @@ export async function moveOrRenameRomDirect(
     return {
       fileHandle: newFileHandle,
       parentDirHandle: targetDirHandle,
+      actualFolder,
     };
   }
 

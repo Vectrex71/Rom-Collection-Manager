@@ -14,10 +14,11 @@ import {
   HelpCircle,
   Check,
 } from 'lucide-react';
-import { RomFile } from '../types';
+import { RomFile, MultiDiscSet } from '../types';
 import {
   CoverSyncItem,
   CoverSyncSummary,
+  DiscoveredCoverFile,
   analyzeCoverSync,
   generateCoverSyncBatchScript,
   generateCoverSyncBashScript,
@@ -30,7 +31,11 @@ interface CoverSyncModalProps {
   isOpen: boolean;
   onClose: () => void;
   roms: RomFile[];
+  coverFiles?: DiscoveredCoverFile[];
+  coverFolderName?: string | null;
+  multiDiscSets?: MultiDiscSet[];
   directoryHandle?: any;
+  onPickCoverDirectory?: () => Promise<boolean>;
   showToast?: (message: string, type?: 'success' | 'info' | 'warning' | 'error') => void;
   onRomsUpdated?: () => void;
 }
@@ -39,7 +44,11 @@ export const CoverSyncModal: React.FC<CoverSyncModalProps> = ({
   isOpen,
   onClose,
   roms,
+  coverFiles,
+  coverFolderName,
+  multiDiscSets,
   directoryHandle,
+  onPickCoverDirectory,
   showToast,
   onRomsUpdated,
 }) => {
@@ -51,8 +60,12 @@ export const CoverSyncModal: React.FC<CoverSyncModalProps> = ({
 
   // Initial analyze
   const { items: initialItems, summary } = useMemo(() => {
-    return analyzeCoverSync(roms);
-  }, [roms]);
+    return analyzeCoverSync(
+      roms,
+      coverFiles && coverFiles.length > 0 ? coverFiles : undefined,
+      multiDiscSets
+    );
+  }, [roms, coverFiles, multiDiscSets]);
 
   const [items, setItems] = useState<CoverSyncItem[]>(initialItems);
 
@@ -241,13 +254,33 @@ export const CoverSyncModal: React.FC<CoverSyncModalProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+          <div className="flex items-center gap-2">
+            {onPickCoverDirectory && (
+              <button
+                type="button"
+                onClick={() => {
+                  void onPickCoverDirectory();
+                }}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition flex items-center gap-1.5 cursor-pointer ${
+                  coverFolderName
+                    ? 'bg-cyan-950/60 hover:bg-cyan-900/70 border-cyan-500/40 text-cyan-200'
+                    : 'bg-slate-800 hover:bg-slate-700 border-white/15 text-slate-200'
+                }`}
+              >
+                <FolderOpen className="w-3.5 h-3.5 shrink-0" />
+                <span className="max-w-[140px] truncate">
+                  {coverFolderName || (language === 'de' ? 'Cover-Ordner wählen' : 'Select Cover folder')}
+                </span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
+          </div>
         </div>
 
         {/* Summary Metric Cards */}

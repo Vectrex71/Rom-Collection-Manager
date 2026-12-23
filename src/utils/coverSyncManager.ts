@@ -1,4 +1,6 @@
-import { RomFile, OrganizeActionItem } from '../types';
+import { RomFile, MultiDiscSet } from '../types';
+import { safeIsSameEntry } from './fileSystem';
+import { normalizeDuplicateKey } from './romParser';
 
 export type CoverSyncStatus =
   | 'synced' // Cover exists and already matches ROM 1:1 perfectly
@@ -42,25 +44,71 @@ const COVER_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.webp'];
  * Normalizes a game title for fuzzy cover matching:
  * Strips bracket tags [!], region parentheses (USA), articles (The, A), and punctuation.
  */
+export interface DiscoveredCoverFile {
+  file: File;
+  path: string;
+  fileHandle?: any;
+  parentDirHandle?: any;
+}
+
+/**
+ * Normalizes a game title for fuzzy cover matching (shared with duplicate & multi-disc matching).
+ */
 export function normalizeTitleForMatching(name: string): string {
   const withoutExt = name.replace(/\.[a-z0-9]+$/i, '');
-  return withoutExt
-    .replace(/\(.*?\)/g, '') // remove round parentheses (USA), (En,Fr,De)
-    .replace(/\[.*?\]/g, '') // remove square brackets [!], [b1], [t1]
-    .replace(/^(the|a|an)\s+/i, '') // remove leading articles
-    .replace(/,\s*(the|a|an)$/i, '') // remove trailing ", The"
-    .replace(/[\-_]/g, ' ') // replace dashes and underscores with space
-    .replace(/[^\w\d\s]/g, '') // strip punctuation
-    .replace(/\s+/g, '') // collapse all whitespace
-    .toLowerCase()
-    .trim();
+  return normalizeDuplicateKey(withoutExt);
+}
+
+/**
+ * Recursively scans a dedicated Cover directory handle for image assets (.png, .jpg, .jpeg, .webp).
+ */
+export async function scanCoverDirectoryHandle(
+  dirHandle: any
+): Promise<DiscoveredCoverFile[]> {
+  const results: DiscoveredCoverFile[] = [];
+
+  async function walk(currentDir: any, currentPath: string) {
+    for await (const [name, handle] of currentDir.entries()) {
+      if (name.startsWith('.')) continue;
+      const relPath = currentPath ? `${currentPath}/${name}` : name;
+      if (handle.kind === 'directory') {
+        await walk(handle, relPath);
+      } else if (handle.kind === 'file' && isCoverImageFile(relPath, name)) {
+        const file = await handle.getFile();
+        results.push({
+          file,
+          path: relPath,
+          fileHandle: handle,
+          parentDirHandle: currentDir,
+        });
+      }
+    }
+  }
+
+  await walk(dirHandle, '');
+  return results;
+}
+
+/**
+ * Scans a FileList from a fallback <input webkitdirectory /> picker for cover images.
+ */
+export function scanCoverFileList(files: FileList | File[]): DiscoveredCoverFile[] {
+  const list = Array.from(files);
+  const results: DiscoveredCoverFile[] = [];
+  for (const file of list) {
+    if (file.name.startsWith('.')) continue;
+    const relPath = (file as any).webkitRelativePath || file.name;
+    if (isCoverImageFile(relPath, file.name)) {
+      results.push({ file, path: relPath });
+    }
+  }
+  return results;
 }
 
 /**
  * Determines if a file path is likely a cover image asset rather than a game file or system asset.
  */
-export function isCoverImageFile(path: string, filename: string): boolean {
-  const lowerPath = path.toLowerCase();
+export function isCoverImageFile(_path: string, filename: string): boolean {
   const lowerFile = filename.toLowerCase();
   const lastDot = lowerFile.lastIndexOf('.');
   if (lastDot === -1) return false;
@@ -91,10 +139,22 @@ export function isCoverImageFile(path: string, filename: string): boolean {
  */
 export function analyzeCoverSync(
   roms: RomFile[],
-  discoveredFiles?: Array<{ file: File; path: string; fileHandle?: any; parentDirHandle?: any }>
+  discoveredFiles?: DiscoveredCoverFile[],
+  multiDiscSets?: MultiDiscSet[]
 ): { items: CoverSyncItem[]; summary: CoverSyncSummary } {
   // Only consider active, non-junk, non-deleted ROMs
   const activeRoms = roms.filter((r) => !r.isJunk && r.recommendedAction !== 'delete');
+
+  // Map multi-disc member IDs -> .m3u base name so frontends match covers to the single .m3u entry!
+  const multiDiscM3uBaseByRomId = new Map<string, string>();
+  if (multiDiscSets && multiDiscSets.length > 0) {
+    for (const set of multiDiscSets) {
+      const m3uBase = set.m3uFilename.replace(/\.m3u$/i, '');
+      for (const disc of set.discs) {
+        multiDiscM3uBaseByRomId.set(disc.id, m3uBase);
+      }
+    }
+  }
 
   // Collect all cover candidate files
   const candidateCovers: Array<{
@@ -156,13 +216,16 @@ export function analyzeCoverSync(
   const matchedCoverIndices = new Set<number>();
 
   // Map covers for rapid lookup
-  // 1. Exact match map (baseName -> candidate index)
-  const exactCoverMap = new Map<string, number>();
-  // 2. Normalized match map (normBase -> candidate index)
+  // 1. Exact match map (baseName -> candidate indices so covers with same name across subfolders are never lost)
+  const exactCoverMap = new Map<string, number[]>();
+  // 2. Normalized match map (normBase -> candidate indices)
   const normalizedCoverMap = new Map<string, number[]>();
 
   candidateCovers.forEach((cov, idx) => {
-    exactCoverMap.set(cov.baseName.toLowerCase(), idx);
+    const exactKey = cov.baseName.toLowerCase();
+    const exactList = exactCoverMap.get(exactKey) || [];
+    exactList.push(idx);
+    exactCoverMap.set(exactKey, exactList);
     const norm = normalizeTitleForMatching(cov.baseName);
     if (!normalizedCoverMap.has(norm)) {
       normalizedCoverMap.set(norm, []);
@@ -170,20 +233,40 @@ export function analyzeCoverSync(
     normalizedCoverMap.get(norm)!.push(idx);
   });
 
-  // Evaluate each ROM
+  const pickBestCoverIdx = (indices: number[] | undefined, romFolder: string): number | undefined => {
+    if (!indices || indices.length === 0) return undefined;
+    const available = indices.filter((idx) => !matchedCoverIndices.has(idx));
+    if (available.length === 0) return undefined;
+    if (available.length === 1 || !romFolder) return available[0];
+    const lowerRomFolder = romFolder.toLowerCase();
+    const sameFolder = available.find((idx) => {
+      const covFolder = candidateCovers[idx].folder.toLowerCase();
+      return covFolder === lowerRomFolder || covFolder.startsWith(`${lowerRomFolder}/`) || lowerRomFolder.startsWith(`${covFolder}/`);
+    });
+    return sameFolder !== undefined ? sameFolder : available[0];
+  };
+
+  // Evaluate each ROM (deduplicate multi-disc sets so we match 1 cover per .m3u game!)
+  const seenMultiDiscBases = new Set<string>();
   for (const rom of activeRoms) {
     // Skip if ROM itself is an image file
     if (isCoverImageFile(rom.originalPath, rom.filename)) continue;
 
-    const cleanRomBase = rom.cleanFilename.replace(/\.[a-z0-9]+$/i, '');
+    const m3uBase = multiDiscM3uBaseByRomId.get(rom.id);
+    if (m3uBase) {
+      if (seenMultiDiscBases.has(m3uBase.toLowerCase())) continue;
+      seenMultiDiscBases.add(m3uBase.toLowerCase());
+    }
+
+    const cleanRomBase = m3uBase || rom.cleanFilename.replace(/\.[a-z0-9]+$/i, '');
     const oldRomBase = rom.filename.replace(/\.[a-z0-9]+$/i, '');
     const romFolder = rom.originalPath.includes('/')
       ? rom.originalPath.slice(0, rom.originalPath.lastIndexOf('/'))
       : '';
 
     // 1. Check exact match with clean ROM name
-    const exactCleanIdx = exactCoverMap.get(cleanRomBase.toLowerCase());
-    if (exactCleanIdx !== undefined && !matchedCoverIndices.has(exactCleanIdx)) {
+    const exactCleanIdx = pickBestCoverIdx(exactCoverMap.get(cleanRomBase.toLowerCase()), romFolder);
+    if (exactCleanIdx !== undefined) {
       matchedCoverIndices.add(exactCleanIdx);
       const cov = candidateCovers[exactCleanIdx];
       items.push({
@@ -209,8 +292,8 @@ export function analyzeCoverSync(
     }
 
     // 2. Check exact match with old dirty ROM name (e.g. cover named like dirty ROM)
-    const exactOldIdx = exactCoverMap.get(oldRomBase.toLowerCase());
-    if (exactOldIdx !== undefined && !matchedCoverIndices.has(exactOldIdx)) {
+    const exactOldIdx = pickBestCoverIdx(exactCoverMap.get(oldRomBase.toLowerCase()), romFolder);
+    if (exactOldIdx !== undefined) {
       matchedCoverIndices.add(exactOldIdx);
       const cov = candidateCovers[exactOldIdx];
       const targetFilename = `${cleanRomBase}${cov.ext}`;
@@ -519,21 +602,33 @@ export async function renameCoverFileDirect(item: CoverSyncItem): Promise<boolea
       return false;
     }
 
-    // Try modern Chrome/Edge move() API
-    if (typeof item.fileHandle.move === 'function') {
-      await item.fileHandle.move(item.targetCoverFilename);
+    if (item.originalCoverFilename === item.targetCoverFilename) {
       return true;
     }
 
-    // Fallback: Copy content to target name and delete original
+    // Try modern Chrome/Edge move() API
+    if (typeof item.fileHandle.move === 'function') {
+      try {
+        await item.fileHandle.move(item.targetCoverFilename);
+        return true;
+      } catch (err) {
+        console.warn(`fileHandle.move failed for cover ${item.originalCoverFilename}, trying fallback:`, err);
+      }
+    }
+
+    // Fallback: Copy content to target name and delete original ONLY if distinct file
     const oldFile = await item.fileHandle.getFile();
     const newHandle = await item.parentDirHandle.getFileHandle(item.targetCoverFilename, { create: true });
     const writable = await newHandle.createWritable();
-    await writable.write(oldFile);
+    await writable.write(await oldFile.arrayBuffer());
     await writable.close();
 
-    // Delete old cover file
-    await item.parentDirHandle.removeEntry(item.originalCoverFilename);
+    if (
+      item.originalCoverFilename.toLowerCase() !== item.targetCoverFilename.toLowerCase() &&
+      !(await safeIsSameEntry(item.fileHandle, newHandle))
+    ) {
+      await item.parentDirHandle.removeEntry(item.originalCoverFilename);
+    }
     return true;
   } catch (err) {
     console.error(`Failed to rename cover ${item.originalCoverFilename}:`, err);

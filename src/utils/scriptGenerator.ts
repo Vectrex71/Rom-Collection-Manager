@@ -1,5 +1,5 @@
 import { OrganizeActionItem, RomFile, MultiDiscSet } from '../types';
-import { sanitizeFolderName } from './multiDiscManager';
+import { extractSubfolderFromSet } from './multiDiscManager';
 import { CoverSyncItem } from './coverSyncManager';
 
 /**
@@ -110,7 +110,7 @@ export function generatePowerShellScript(
     lines.push('', '# 3. Multi-Disk / Multi-CD M3U Playlists erstellen');
     for (const set of multiDiscSets) {
       const folder = set.targetFolder;
-      const sub = sanitizeFolderName(set.gameTitle);
+      const sub = extractSubfolderFromSet(set);
 
       if (useSubfoldersForDiscs) {
         // Create dedicated game folder inside platform folder and move discs into it
@@ -283,7 +283,7 @@ export function generateBashScript(
     lines.push('', '# 3. Multi-Disk / Multi-CD M3U Playlists erstellen');
     for (const set of multiDiscSets) {
       const folder = set.targetFolder;
-      const sub = sanitizeFolderName(set.gameTitle);
+      const sub = extractSubfolderFromSet(set);
 
       if (useSubfoldersForDiscs) {
         lines.push(`mkdir -p "${folder}/${sub}"`);
@@ -435,7 +435,7 @@ export function generateBatchScript(
     lines.push('', 'echo 3. Multi-Disk Spiele in Unterordner sortieren und M3U Playlists schreiben...');
     for (const set of multiDiscSets) {
       const folder = set.targetFolder;
-      const sub = sanitizeFolderName(set.gameTitle);
+      const sub = extractSubfolderFromSet(set);
 
       if (useSubfoldersForDiscs) {
         lines.push(`if not exist "${folder}\\${sub}" mkdir "${folder}\\${sub}" 2>nul`);

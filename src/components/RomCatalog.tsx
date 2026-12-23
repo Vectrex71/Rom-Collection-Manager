@@ -2,9 +2,12 @@ import React, { useState, useMemo } from 'react';
 import { RomFile, PlatformCode } from '../types';
 import { getPlatformMetadata, PLATFORMS, getGroupedPlatforms } from '../data/platformsData';
 import { useTranslation } from '../i18n';
+import { isPathInTargetFolder } from '../utils/fileSystem';
+import { isNonRomDescriptorOrAsset } from '../utils/romParser';
 
 interface RomCatalogProps {
   roms: RomFile[];
+  rootFolderName?: string | null;
   onRenameRom: (rom: RomFile) => void;
   onMoveRom: (rom: RomFile) => void;
   onDeleteRom: (rom: RomFile) => void;
@@ -26,6 +29,7 @@ function formatBytes(bytes: number): string {
 
 export const RomCatalog: React.FC<RomCatalogProps> = ({
   roms,
+  rootFolderName,
   onRenameRom,
   onMoveRom,
   onDeleteRom,
@@ -81,22 +85,34 @@ export const RomCatalog: React.FC<RomCatalogProps> = ({
     return roms;
   }, [roms, isSelectionActive, selectedIds]);
 
-  // Counts for batch operations - STRICT: exclude protected Arcade/MAME ROMs from batch renaming!
+  // Counts for batch operations - STRICT: exclude protected Arcade/MAME ROMs and non-ROM assets (.m3u, .cue, .txt, .png)!
   const uncleanRoms = useMemo(
-    () => activeRoms.filter((r) => !r.isCleanNamed && !r.isJunk && !r.isArcadeRom),
+    () =>
+      activeRoms.filter(
+        (r) => !r.isCleanNamed && !r.isJunk && !r.isArcadeRom && !isNonRomDescriptorOrAsset(r.filename)
+      ),
     [activeRoms]
   );
   const unmovedRoms = useMemo(
-    () => activeRoms.filter((r) => !r.originalPath.startsWith(`${r.targetFolder}/`) && !r.isJunk),
-    [activeRoms]
+    () =>
+      activeRoms.filter(
+        (r) =>
+          !isPathInTargetFolder(r.originalPath, r.targetFolder, rootFolderName) &&
+          !r.isJunk &&
+          !isNonRomDescriptorOrAsset(r.filename)
+      ),
+    [activeRoms, rootFolderName]
   );
   const unorganizedRoms = useMemo(
     () =>
       activeRoms.filter(
         (r) =>
-          (!r.originalPath.startsWith(`${r.targetFolder}/`) || (!r.isCleanNamed && !r.isArcadeRom)) && !r.isJunk
+          (!isPathInTargetFolder(r.originalPath, r.targetFolder, rootFolderName) ||
+            (!r.isCleanNamed && !r.isArcadeRom)) &&
+          !r.isJunk &&
+          !isNonRomDescriptorOrAsset(r.filename)
       ),
-    [activeRoms]
+    [activeRoms, rootFolderName]
   );
 
   // Pagination calculation
@@ -500,7 +516,7 @@ export const RomCatalog: React.FC<RomCatalogProps> = ({
                   </button>
                 ) : (
                   <>
-                    {!rom.isArcadeRom && !rom.isCleanNamed && (
+                    {!rom.isArcadeRom && !rom.isCleanNamed && !isNonRomDescriptorOrAsset(rom.filename) && (
                       <button
                         onClick={() => onRenameRom(rom)}
                         className="px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-900/50 hover:bg-slate-800 text-slate-200 border border-white/15 backdrop-blur-xs transition cursor-pointer"
@@ -510,15 +526,16 @@ export const RomCatalog: React.FC<RomCatalogProps> = ({
                       </button>
                     )}
 
-                    {!rom.originalPath.startsWith(`${rom.targetFolder}/`) && (
-                      <button
-                        onClick={() => onMoveRom(rom)}
-                        className="px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-900/50 hover:bg-slate-800 text-slate-200 border border-white/15 backdrop-blur-xs transition cursor-pointer"
-                        title={t('catalog.btnMove')}
-                      >
-                        /{rom.targetFolder}/
-                      </button>
-                    )}
+                    {!isPathInTargetFolder(rom.originalPath, rom.targetFolder, rootFolderName) &&
+                      !isNonRomDescriptorOrAsset(rom.filename) && (
+                        <button
+                          onClick={() => onMoveRom(rom)}
+                          className="px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-900/50 hover:bg-slate-800 text-slate-200 border border-white/15 backdrop-blur-xs transition cursor-pointer"
+                          title={t('catalog.btnMove')}
+                        >
+                          /{rom.targetFolder}/
+                        </button>
+                      )}
 
                     {rom.isDuplicate && (
                       <button
